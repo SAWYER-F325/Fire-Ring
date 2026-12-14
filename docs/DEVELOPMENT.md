@@ -4,10 +4,11 @@
 
 ```
 app/            Swift App：刘海（index.html）、菜单栏面板（panel.html）、设置窗口（settings.html）
-  logos/        各工具的小 logo（版权归各自公司，见 LICENSES.md；Cursor、Kimi、Grok 的还没用上）
+  logos/        各工具的小 logo（版权归各自公司，见 LICENSES.md；Kimi 的还没用上）
   sounds/       提示音
 bridge/         后台服务（Node）：读取各工具的状态，在 127.0.0.1:47821 提供给 App
-  src/          providers.mjs 读 Claude Code / Codex 记录，sessions.mjs 读 DeepSeek Harness，
+  src/          providers.mjs 读 Claude Code / Codex 记录，provider-antigravity / cursor / grok.mjs
+                读另外三个工具，sessions.mjs 读 DeepSeek Harness，log-follow.mjs 只读记录里新增的部分，
                 egress.mjs 是所有对外请求的唯一出口，status.mjs 决定「在跑 / 完成」
   test/         测试（node:test）
 integrations/   DeepSeek Harness 插件
@@ -49,9 +50,13 @@ open build/FireRing.app
 
 ```bash
 cd bridge
-FIRE_RING_PORT=47999 FIRE_RING_DATA_DIR=/tmp/fire-ring-dev npm start
-curl http://127.0.0.1:47999/state
+export FIRE_RING_DATA_DIR=$(mktemp -d)   # 只有你能读的临时文件夹
+FIRE_RING_PORT=47999 npm start
+# 另开一个终端，带上同一个 FIRE_RING_DATA_DIR：
+curl -H "X-Bridge-Token: $(cat "$FIRE_RING_DATA_DIR/token")" http://127.0.0.1:47999/state
 ```
+
+后台只认带令牌的请求（同一台 Mac 上的其他账户也连得上这个端口）。令牌在后台每次启动后写进数据文件夹里的 `token`，只有你自己能读。
 
 ## 界面
 

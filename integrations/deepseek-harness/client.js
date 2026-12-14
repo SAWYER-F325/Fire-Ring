@@ -8,10 +8,13 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
     const ENDPOINT = 'http://127.0.0.1:47821';
+    // Fire Ring 安装插件时把这里换成本机的令牌；后台只认带对令牌的请求。
+    const TOKEN = '__FIRE_RING_TOKEN__';
+    const call = (path, options = {}) => fetch(ENDPOINT + path, { ...options, headers: { 'X-Bridge-Token': TOKEN } });
 
     const log = (message) => {
       try {
-        fetch(ENDPOINT + '/log?m=' + encodeURIComponent('[plugin] ' + message), { cache: 'no-store' });
+        call('/log?m=' + encodeURIComponent('[plugin] ' + message), { cache: 'no-store' });
       } catch {}
     };
 
@@ -21,7 +24,7 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         let alive = true;
-        fetch(ENDPOINT + '/state', { cache: 'no-store' })
+        call('/state', { cache: 'no-store' })
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => { if (alive && d) setOn(d.islandEnabled !== false); })
           .catch(() => { if (alive) setFailed(true); });
@@ -32,7 +35,7 @@ window.__ModuleLoader__.load({
         const next = !on;
         setOn(next);
         try {
-          const r = await fetch(ENDPOINT + '/island?enabled=' + (next ? '1' : '0'), { method: 'POST' });
+          const r = await call('/island?enabled=' + (next ? '1' : '0'), { method: 'POST' });
           if (!r.ok) throw new Error(String(r.status));
         } catch {
           setOn(!next);
@@ -136,7 +139,7 @@ window.__ModuleLoader__.load({
           if (key === lastKey && Date.now() - lastSent < 5000) return;
           sending = true;
           try {
-            await fetch(ENDPOINT + '/dsh-live', { method: 'POST', body: JSON.stringify({ v: 2, ...status }) });
+            await call('/dsh-live', { method: 'POST', body: JSON.stringify({ v: 2, ...status }) });
             lastKey = key;
             lastSent = Date.now();
             const pending = new Set(status.pending);
@@ -163,12 +166,12 @@ window.__ModuleLoader__.load({
           if (busy) return;
           busy = true;
           try {
-            const response = await fetch(ENDPOINT + '/state', { cache: 'no-store' });
+            const response = await call('/state', { cache: 'no-store' });
             if (!response.ok) return;
             const data = await response.json();
             if (!data || !data.pendingOpen) return;
             if (open(data.pendingOpen)) {
-              await fetch(ENDPOINT + '/opened', { method: 'GET', cache: 'no-store' }).catch(() => {});
+              await call('/opened', { method: 'GET', cache: 'no-store' }).catch(() => {});
             }
           } catch {
           } finally {

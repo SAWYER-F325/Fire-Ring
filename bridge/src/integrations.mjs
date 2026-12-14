@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readConfig } from './config.mjs';
+import { PLUGIN_TOKEN_FILE, readConfig, writeSecret } from './config.mjs';
 
 const HOME = os.homedir();
 const exists = (p) => {
@@ -227,6 +227,22 @@ function lockWithoutPlugin(text) {
   return next;
 }
 
+// 插件跑在 DeepSeek Harness 的窗口里，读不到文件，安装时把插件专用的钥匙写进它的 client.js。
+// 这把钥匙只能做插件那几件事（见 http.mjs 的 PLUGIN_PATHS），写入时从头到尾只有你能读。
+const TOKEN_MARK = '__FIRE_RING_TOKEN__';
+function pluginClient(source) {
+  const token = fs.readFileSync(PLUGIN_TOKEN_FILE, 'utf8').trim();
+  if (!/^[A-Za-z0-9-]{16,}$/.test(token)) throw new Error('Fire Ring 的插件钥匙读不出来');
+  return fs.readFileSync(path.join(source, 'client.js'), 'utf8').replaceAll(TOKEN_MARK, token);
+}
+
+function installPlugin(source) {
+  const client = pluginClient(source);
+  // 复制过去的 client.js 只有占位符；带钥匙的内容另写成私有新文件，再整个换上。
+  fs.cpSync(source, PLUGIN_HOME, { recursive: true, force: true });
+  writeSecret(path.join(PLUGIN_HOME, 'client.js'), client);
+}
+
 /**
  * Fire Ring 更新后，DeepSeek Harness 里的插件还是旧的：已连接时换成 App 带的新版。
  * 只换插件自己的文件，DeepSeek Harness 的配置不动。重启 DeepSeek Harness 后生效。
@@ -236,13 +252,15 @@ export function syncDeepSeekPlugin() {
   if (!source || !exists(path.join(PLUGIN_HOME, 'package.json')) || dshPluginState() !== 'on') return false;
   const same = (name) => {
     try {
-      return fs.readFileSync(path.join(source, name)).equals(fs.readFileSync(path.join(PLUGIN_HOME, name)));
+      const installed = fs.readFileSync(path.join(PLUGIN_HOME, name));
+      return name === 'client.js' ? installed.toString('utf8') === pluginClient(source)
+        : fs.readFileSync(path.join(source, name)).equals(installed);
     } catch {
       return false;
     }
   };
   if (['client.js', 'index.js', 'package.json', 'cordis.patch.yml'].every(same)) return false;
-  fs.cpSync(source, PLUGIN_HOME, { recursive: true, force: true });
+  installPlugin(source);
   console.log('[setup] DeepSeek Harness plugin updated; restart DeepSeek Harness to load it');
   return true;
 }
@@ -255,7 +273,7 @@ export function connectDeepSeek() {
 
   fs.rmSync(PLUGIN_HOME, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(PLUGIN_HOME), { recursive: true });
-  fs.cpSync(source, PLUGIN_HOME, { recursive: true });
+  installPlugin(source);
 
   const pkgFile = path.join(DSH_PROFILE, 'package.json');
   const pkg = readJson(pkgFile);

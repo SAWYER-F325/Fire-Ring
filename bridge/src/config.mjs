@@ -4,9 +4,11 @@
 //   token         lets the app's own pages talk to the bridge
 //   state.json    notch switches and which completions were cleared
 //   config.json   network and update settings (this file's concern)
+//   tasks.json    the things on your plate (tasks.mjs)
 //   updates/      downloaded updates waiting to be installed
 import fs from 'node:fs';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import path from 'node:path';
 
 export const DATA_DIR = process.env.FIRE_RING_DATA_DIR
@@ -14,6 +16,8 @@ export const DATA_DIR = process.env.FIRE_RING_DATA_DIR
 export const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 export const STATE_FILE = path.join(DATA_DIR, 'state.json');
 export const TOKEN_FILE = path.join(DATA_DIR, 'token');
+// DeepSeek Harness 插件专用的钥匙：只能做插件那几件事，见 http.mjs 的 PLUGIN_PATHS。
+export const PLUGIN_TOKEN_FILE = path.join(DATA_DIR, 'plugin-token');
 export const UPDATES_DIR = path.join(DATA_DIR, 'updates');
 
 /** The running version, passed in by the app; "0.0.0-dev" when run by hand. */
@@ -76,6 +80,20 @@ export const SOUND_IDS = [
 ];
 const REMIND_MINUTES = [0, 5, 10, 30];
 const CODEX_LOW = [0, 10, 20, 30];
+export const TASK_INTERVALS = [0, 15, 30, 60];
+
+export function normalizeTaskPrefs(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const minuteOfDay = (n, fallback) => Number.isInteger(n) && n >= 0 && n < 1440 ? n : fallback;
+  return {
+    on: r.on !== false,
+    every: TASK_INTERVALS.includes(r.every) ? r.every : 30,
+    from: minuteOfDay(r.from, 540),
+    to: minuteOfDay(r.to, 1320),
+    sound: SOUND_IDS.includes(r.sound) ? r.sound : 'fr-kalimba',
+    notify: r.notify === true,
+  };
+}
 
 // 刘海之外的提醒：提示音、系统通知、再次提醒、暂停、按工具开关和额度提醒。
 export function normalizeAlerts(raw = {}) {
@@ -161,6 +179,7 @@ export function readConfig() {
     loginPrompt: raw.loginPrompt === 'never' ? 'never' : 'ask',
     theme: ['dark', 'light', 'system'].includes(raw.theme) ? raw.theme : 'dark',
     alerts: normalizeAlerts(raw.alerts),
+    tasks: normalizeTaskPrefs(raw.tasks),
   };
   return cache;
 }
@@ -182,6 +201,7 @@ export function writeConfig(patch) {
     providers: { ...current.providers, ...(patch.providers || {}) },
     quota: { ...current.quota, ...(patch.quota || {}) },
     quotaOrder: normalizeQuotaOrder(patch.quotaOrder ?? current.quotaOrder),
+    tasks: normalizeTaskPrefs({ ...current.tasks, ...patch.tasks }),
   };
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2) + '\n');
@@ -196,10 +216,23 @@ export function resetPreferences() {
     quota: { ...DEFAULTS.quota },
     quotaOrder: [...PROVIDER_IDS],
     alerts: normalizeAlerts({}),
+    tasks: normalizeTaskPrefs(),
   });
 }
 
 /** Forget the cached copy, e.g. after another process changed the file. */
 export function reloadConfig() {
   cache = null;
+}
+
+/** Writes a secret file whole and private: a new 0600 file, then renamed into place. */
+export function writeSecret(file, text) {
+  const temp = file + '.' + crypto.randomUUID() + '.tmp';
+  try {
+    fs.writeFileSync(temp, text, { mode: 0o600, flag: 'wx' });
+    fs.renameSync(temp, file);
+  } catch (error) {
+    try { fs.rmSync(temp, { force: true }); } catch { /* keep the original error */ }
+    throw error;
+  }
 }

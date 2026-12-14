@@ -77,7 +77,7 @@ done
 RES="$APP/Contents/Resources"
 sed -e "s#__VERSION__#$VERSION#" -e "s#__BUILD__#$BUILD_NUMBER#" -e "s#__REPO__#$REPO#" \
   "$APP_DIR/Info.plist" > "$APP/Contents/Info.plist"
-cp "$APP_DIR/index.html" "$APP_DIR/panel.html" "$APP_DIR/settings.html" "$RES/"
+cp "$APP_DIR/index.html" "$APP_DIR/panel.html" "$APP_DIR/settings.html" "$APP_DIR/capture.html" "$RES/"
 cp -R "$APP_DIR/fonts" "$RES/fonts"
 cp -R "$APP_DIR/logos" "$RES/logos"
 cp -R "$APP_DIR/sounds" "$RES/sounds"

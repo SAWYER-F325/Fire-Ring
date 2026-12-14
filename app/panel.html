@@ -325,10 +325,12 @@
     opacity: 0; pointer-events: none;
     animation: burn-edge 560ms cubic-bezier(.45,0,.35,1) var(--delay, 0ms) forwards;
   }
+  /* Only the clip animates. An animated colour filter here repainted the whole
+     row every frame and made scrolling in other apps stutter during 全部清除. */
   @keyframes burn-away {
-    0%   { clip-path: inset(0 0 0 0); filter: none; }
-    20%  { filter: sepia(.7) saturate(2.6) hue-rotate(-18deg) brightness(1.15); }
-    100% { clip-path: inset(0 0 0 100%); filter: sepia(1) saturate(3) hue-rotate(-28deg) brightness(.9); }
+    0%   { clip-path: inset(0 0 0 0); color: inherit; }
+    20%  { color: #ffb36b; }
+    100% { clip-path: inset(0 0 0 100%); color: #ff8a3d; }
   }
   @keyframes burn-edge {
     0%   { opacity: 0; transform: translateX(0); }
@@ -336,7 +338,7 @@
     88%  { opacity: 1; }
     100% { opacity: 0; transform: translateX(var(--w, 300px)); }
   }
-  .spark {
+  .flyingSpark {
     position: absolute; width: 3px; height: 3px; border-radius: 50%; pointer-events: none; opacity: 0;
     background: #ffc04d; box-shadow: 0 0 6px 1px rgba(255,122,43,.9);
     animation: spark-rise 720ms cubic-bezier(.2,.8,.2,1) forwards;
@@ -347,6 +349,103 @@
   }
   .collapsing { overflow: hidden; height: 0 !important; transition: height 260ms cubic-bezier(.32,.72,0,1); }
 
+
+  /* 手上的事：同一时间一件「正在做」，其余都算放下了。 */
+  :root { --task-ink: #ffc08a; --task-tint: 255,138,43; }
+  :root[data-theme="light"] { --task-ink: #93590a; }
+  @media (prefers-color-scheme: light) { :root[data-theme="system"] { --task-ink: #93590a; } }
+  section.tasksWrap { border-top: 0; padding: 0 0 10px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+  .tasksWrap .headRow { margin-bottom: 4px; }
+  .tasksWrap .headRow[hidden], .tasksWrap .headAct[hidden] { display: none; }
+  .headActs { display: flex; align-items: center; gap: 2px; margin-right: -6px; }
+  .headActs .headAct { margin-right: 0; }
+  .task { position: relative; margin: 0 -8px; }
+  .taskBody {
+    display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 4px 8px; box-sizing: border-box;
+    border-radius: 12px; cursor: pointer; transition: background-color 420ms var(--liquid);
+  }
+  .task:hover > .taskBody { background: rgba(var(--tint),.08); transition-duration: 240ms; }
+  .task.now > .taskBody { background: linear-gradient(90deg, rgba(var(--task-tint),.16), rgba(var(--task-tint),.04)); box-shadow: inset 0 0 0 .5px rgba(var(--task-tint),.38); }
+  .tick {
+    flex: 0 0 auto; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; color: transparent; background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--ink-3); transition: box-shadow 240ms var(--liquid), color 240ms var(--liquid), background-color 240ms var(--liquid);
+  }
+  .task.now .tick { box-shadow: inset 0 0 0 1.5px var(--ember); }
+  .tick:hover { color: var(--copper); box-shadow: inset 0 0 0 1.5px var(--copper); background: rgba(var(--done-rgb),.12); }
+  .taskText { flex: 1; min-width: 0; }
+  /* 名字写多长都整段显示，换行不省略；悬停是普通手指，点一下才进入改名 */
+  .taskTitle { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .taskMeta { font-size: 11px; line-height: 16px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .taskMeta.stale { color: var(--task-ink); }
+  .nowTag { flex: 0 0 auto; font-size: 10px; line-height: 16px; padding: 0 7px; border-radius: 999px; background: rgba(var(--task-tint),.24); color: var(--task-ink); }
+  .every { flex: 0 0 auto; font-size: 11px; color: var(--ink-3); }
+  .taskMore {
+    flex: 0 0 auto; width: 22px; height: 22px; margin-right: -4px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; color: var(--ink-2); background: transparent; opacity: .4;
+    transition: opacity 240ms var(--liquid), background-color 200ms var(--liquid);
+  }
+  .task:hover .taskMore, .task.open .taskMore { opacity: 1; }
+  .taskMore:hover { background: rgba(var(--tint),.14); }
+  /* 「⋯」展开的设置：一张浅底卡片，每组一句话标题，底部是动作 */
+  .taskDrawer {
+    margin: 4px 8px 8px 36px; padding: 10px 10px 8px; border-radius: 12px; background: rgba(var(--tint),.06);
+    box-shadow: inset 0 0 0 .5px rgba(var(--tint),.14); display: flex; flex-direction: column; gap: 10px;
+    animation: details-in 260ms var(--liquid) both;
+  }
+  .drawerGroup { display: flex; flex-direction: column; gap: 6px; }
+  .drawerHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ink-2); }
+  .drawerNow { color: var(--task-ink); white-space: nowrap; }
+  .drawerRow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .opt {
+    height: 24px; padding: 0 9px; border: 0; border-radius: 999px; font: inherit; font-size: 11px; color: var(--ink); cursor: pointer;
+    background: rgba(var(--tint),.09); transition: background-color 200ms var(--liquid);
+  }
+  .opt:hover { background: rgba(var(--tint),.17); }
+  .opt.on { background: var(--accent); color: var(--on-accent); }
+  .opt.primary { background: var(--accent); color: var(--on-accent); }
+  .opt:disabled { opacity: .4; cursor: default; }
+  .optNote { margin-left: 4px; font-size: 10px; opacity: .62; }
+  .daySeg { display: inline-flex; padding: 2px; border-radius: 999px; background: rgba(var(--tint),.09); }
+  .segBtn { height: 20px; padding: 0 9px; border: 0; border-radius: 999px; font: inherit; font-size: 11px; color: var(--ink-2); background: transparent; cursor: pointer; }
+  .segBtn.on { background: rgba(var(--tint),.22); color: var(--ink); }
+  .pickTime {
+    height: 24px; padding: 0 8px; border: 0; border-radius: 8px; font: inherit; font-size: 12px; color: var(--ink);
+    background: rgba(var(--tint),.09); color-scheme: inherit;
+  }
+  .pickHint { font-size: 10px; color: var(--waiting); }
+  .drawerNote { font-size: 10px; color: var(--ink-3); }
+  .drawerActs { display: flex; align-items: center; gap: 14px; padding-top: 8px; border-top: .5px solid rgba(var(--tint),.12); }
+  .linkBtn { padding: 0; border: 0; white-space: nowrap; background: transparent; font: inherit; font-size: 11px; color: var(--ink-2); cursor: pointer; }
+  .linkBtn:hover { color: var(--ink); }
+  .linkBtn.danger { margin-left: auto; color: var(--waiting); }
+  .drawerNow .linkBtn { margin-left: 6px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 2px; }
+  .taskMeta.flash { color: var(--task-ink); }
+  .taskInput, .renameInput {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px;
+    caret-color: var(--ember); -webkit-user-select: text; user-select: text;
+    display: block; width: 100%; padding: 0; margin: 0; resize: none; overflow: hidden; line-height: 18px; height: 18px;
+    overflow-wrap: anywhere;
+  }
+  .taskInput::placeholder { color: var(--ink-3); }
+  /* 改名时看得出是在编辑：浅底加一圈橙色细边，文字位置不跳 */
+  .renameInput { width: 100%; margin: -3px -6px; padding: 3px 6px; box-sizing: content-box; border-radius: 7px;
+    background: var(--field-bg); box-shadow: inset 0 0 0 1px rgba(var(--task-tint),.45); }
+  /* 一直在列表下面；没点的时候是淡淡一行，点进去才亮边框 */
+  .addField {
+    display: flex; align-items: flex-start; gap: 8px; min-height: 36px; padding: 9px 10px; margin: 4px -8px 0; box-sizing: border-box;
+    border-radius: 11px; cursor: pointer; color: var(--ink-3); background: rgba(var(--tint),.06);
+    transition: background-color 240ms var(--liquid), box-shadow 240ms var(--liquid);
+  }
+  .addField:hover { background: rgba(var(--tint),.1); }
+  .addField .taskInput:not(:focus) { cursor: pointer; }
+  .addField:focus-within { background: var(--field-bg); box-shadow: inset 0 0 0 1px rgba(var(--task-tint),.45); color: var(--task-ink); }
+  .addField > svg { flex: 0 0 auto; margin-top: 3px; }
+  .addField .whenChip { flex: 0 0 auto; font-size: 10px; line-height: 16px; padding: 0 7px; border-radius: 999px; background: rgba(var(--task-tint),.22); color: var(--task-ink); }
+  .addField .whenChip[hidden] { display: none; }
+  .addField .whenChip.err { background: rgba(255,99,99,.18); color: #ff8f8f; }
+  .undo { color: var(--accent); }
+
   @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; transition-delay: 0ms !important; animation: none !important; } }
 </style>
 </head>
@@ -354,13 +453,27 @@
 <div id="root">
   <div class="brand rise" aria-label="Fire Ring"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#e0231c" d="M12 1C13.2 5.5 20 9 20 15.5C20 20 16.4 23 12 23C7.6 23 4 20 4 15.5C4 12.5 5.6 10 7.5 8.5C7.9 10.3 8.7 11.3 9.9 11.8C9.5 7.8 10.4 4 12 1Z"/><path fill="#ff7a2b" d="M12.5 8C13.3 11 17 13 17 17C17 20.2 14.8 22.3 12 22.3C9.2 22.3 7 20.2 7 17.2C7 15.4 7.9 14 9 13C9.3 14.2 9.8 14.9 10.7 15.3C10.5 12.6 11.2 10 12.5 8Z"/><path fill="#ffd84a" d="M12.3 14.5C12.8 16.2 14.7 17.2 14.7 19.2C14.7 20.8 13.5 21.8 12 21.8C10.5 21.8 9.3 20.8 9.3 19.3C9.3 17.7 11.6 16.5 12.3 14.5Z"/></svg><span class="wordmark">Fire Ring</span></div>
   <div class="ask rise" id="loginAsk" hidden>
-    <div class="askText"><b>开机时自动打开 Fire Ring？</b><span>这样重启电脑后也不会错过提醒</span></div>
+    <div class="askText"><b>登录时自动打开 Fire Ring？</b><span>重启电脑后也不会错过提醒</span></div>
     <div class="askBtns">
-      <button class="askBtn primary" data-login="allow">允许</button>
-      <button class="askBtn" data-login="deny">不允许</button>
-      <button class="askBtn quiet" data-login="never">以后不再提醒</button>
+      <button class="askBtn primary" data-login="allow">打开</button>
+      <button class="askBtn" data-login="deny">先不用</button>
+      <button class="askBtn quiet" data-login="never">不再询问</button>
     </div>
   </div>
+  <section class="rise tasksWrap" id="tasksSection" hidden>
+    <div class="headRow" id="tasksHeadRow">
+      <div class="head" id="tasksHead">手上的事</div>
+      <div class="headActs">
+        <button class="headAct undo" id="undoDone" type="button" hidden>撤销</button>
+      </div>
+    </div>
+    <div id="tasks"></div>
+    <label class="addField" id="addField">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      <textarea class="taskInput" id="taskInput" rows="1" placeholder="记一件事，回车记下" maxlength="200" autocomplete="off" spellcheck="false" aria-label="记一件事"></textarea>
+      <span class="whenChip" id="taskWhen" hidden></span>
+    </label>
+  </section>
   <div class="tabs rise" id="tabs" role="tablist" aria-label="任务状态">
     <i class="thumb" id="tabThumb"></i>
     <button class="tab" data-tab="waiting" role="tab"><span class="num" id="nWaiting">0</span><span class="statLabel waiting" id="lWaiting"></span></button>
@@ -450,6 +563,7 @@
   const label = (s) => s.title || s.project || s.id.slice(0, 8);
   const projectName = (s) => (s.project || '').split('/').filter(Boolean).pop() || '';
   const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m ? m + ' 分钟前' : '刚刚'; };
+  const waited = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m ? '等了 ' + m + ' 分钟' : '刚刚'; };
 
   function setSeconds(value) {
     const index = [3, 6, 10].indexOf(value);
@@ -463,7 +577,7 @@
   function when(s) {
     if (s.status === 'running' && s.backgroundOnly) return '后台运行';
     if (s.status === 'finished') return s.finishedAt ? ago(s.finishedAt) : '';
-    if (s.status === 'waiting') return s.updatedAt ? ago(s.updatedAt) : '';
+    if (s.status === 'waiting') return s.updatedAt ? waited(s.updatedAt) : '';
     return '';
   }
 
@@ -493,7 +607,7 @@
         for (let i = 0; i < SPARKS; i++) {
           const along = (i + Math.random()) / SPARKS;
           const spark = document.createElement('i');
-          spark.className = 'spark';
+          spark.className = 'flyingSpark';
           spark.style.left = Math.round(along * width) + 'px';
           spark.style.top = Math.round(height * (0.3 + Math.random() * 0.4)) + 'px';
           spark.style.setProperty('--dx', Math.round(Math.random() * 16 - 8) + 'px');
@@ -601,22 +715,17 @@
 
   const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const pad = (n) => String(n).padStart(2, '0');
-  const WINDOW_LABEL = { five_hour: '5 小时', weekly: '本周', billing: '周期', monthly: '本月', scoped: '单项' };
+  const WINDOW_LABEL = { five_hour: '5 小时', weekly: '每周', billing: '本期', monthly: '本月', scoped: '单项' };
   const QUOTA_NOTE = {
     loading: '正在读取额度…',
-    no_login: '还没登录 Claude Code，打开「设置」看怎么连接',
-    denied: '钥匙串没有放行，30 分钟后会再问一次',
-    expired: '登录已过期，在终端打开一次 Claude Code 即可恢复',
     error: '暂时查不到，稍后会自动重试',
-    egress_down: '网络连不上，已暂停查询，5 分钟后重试',
-    exit_refused: 'Anthropic 拒绝了当前网络出口，请检查代理节点，15 分钟后重试',
+    egress_down: '网络连不上，已暂停查询，15 分钟后重试',
     offline: '已断网，不查询（可在「设置 → 网络」恢复）',
-    no_key: '还没填 API Key。<a class="toPrefs" data-prefs="connect">去设置里填写（有步骤说明）</a>',
-    bad_key: 'DeepSeek 不接受保存的 API Key。<a class="toPrefs" data-prefs="connect">去设置里重新填写</a>',
-    limits_only: '还没用完。桌面版不提供实时百分比，用完时这里会显示几点重置',
-    unknown: '还没有用过，读不到额度',
+    no_key: '还没填 API Key，<a class="toPrefs" data-prefs="connect">去设置里填（有步骤）</a>',
+    bad_key: 'API Key 用不了，<a class="toPrefs" data-prefs="connect">去设置里重新填</a>',
+    limits_only: '还没用完。用完时这里会显示几点重置',
+    unknown: '暂时没有用量记录，用过之后会显示',
     rate_limited: '查询过于频繁，稍后会自动重试',
-    pay_as_you_go: '按量计费，没有 5 小时和每周额度',
   };
   const STALE_MS = 30 * 60000;
 
@@ -686,19 +795,19 @@
     if (u && u.fiveHour && u.fiveHour.messages) {
       const unit = u.unit === 'sessions' ? '个活跃会话' : '次回复';
       const sub = u.fiveHour.totalTokens
-        ? fmtLocalTokens(u.fiveHour.totalTokens) + (u.fiveHour.activeTokens && u.fiveHour.activeTokens < u.fiveHour.totalTokens ? ' · 非缓存 ' + fmtLocalTokens(u.fiveHour.activeTokens) : '')
+        ? fmtLocalTokens(u.fiveHour.totalTokens) + (u.fiveHour.activeTokens && u.fiveHour.activeTokens < u.fiveHour.totalTokens ? ' · 不含缓存 ' + fmtLocalTokens(u.fiveHour.activeTokens) : '')
         : '';
       html += detailPair('近 5 小时', u.fiveHour.messages + ' ' + unit, sub);
     }
     if (u && u.today && u.today.messages) {
       const unit = u.unit === 'sessions' ? '个活跃会话' : '次回复';
       const sub = u.today.totalTokens
-        ? fmtLocalTokens(u.today.totalTokens) + (u.today.activeTokens && u.today.activeTokens < u.today.totalTokens ? ' · 非缓存 ' + fmtLocalTokens(u.today.activeTokens) : '')
+        ? fmtLocalTokens(u.today.totalTokens) + (u.today.activeTokens && u.today.activeTokens < u.today.totalTokens ? ' · 不含缓存 ' + fmtLocalTokens(u.today.activeTokens) : '')
         : '';
       html += detailPair('今日累计', u.today.messages + ' ' + unit, sub);
     }
     if (u && u.model) html += detailPair('最近模型', esc(u.model));
-    if (q.observedAt) html += '<div class="note">数据' + ageText(q.observedAt) + '更新 · 仅读取本机记录，不借用账号登录</div>';
+    if (q.observedAt) html += '<div class="note">数据' + ageText(q.observedAt) + '更新 · 只读本机记录</div>';
     return '<div class="details">' + html + '</div>';
   }
   const money = (currency, n) => (currency === 'CNY' ? '¥' : currency === 'USD' ? '$' : currency + ' ') + Number(n).toFixed(2);
@@ -715,7 +824,7 @@
 
   // The last 24 hours of balance readings as a small line.
   function sparkHtml(points) {
-    if (!points || points.length < 2) return '<div class="detailSub">记录满两次后，这里会画出 24 小时的余额曲线</div>';
+    if (!points || points.length < 2) return '<div class="detailSub">再查一次后，这里会画出 24 小时的余额曲线</div>';
     const W = 280, H = 36, pad = 3;
     const t0 = points[0].at, t1 = points[points.length - 1].at;
     const lo = Math.min(...points.map((p) => p.total)), hi = Math.max(...points.map((p) => p.total));
@@ -738,7 +847,7 @@
       html += '<div class="detail"><div class="detailHead"><span>24 小时余额</span></div>' + sparkHtml(spend.day) + '</div>';
     }
     html += detailPair('调用状态', q.available === false ? '余额不足' : '可以正常调用');
-    if (q.observedAt) html += '<div class="note">' + ageText(q.observedAt) + '查询 · 每 10 分钟自动更新 · 花费按两次查询的差额计算</div>';
+    if (q.observedAt) html += '<div class="note">' + ageText(q.observedAt) + '查询 · 每 10 分钟更新 · 花费按余额变化估算</div>';
     html += '<div class="dsActs"><button class="footBtn" data-ds="refresh">立即刷新</button>' +
       '<button class="footBtn" data-ds="topup">去充值</button><button class="footBtn" data-ds="usage">用量明细</button></div>';
     return '<div class="details">' + html + '</div>';
@@ -747,8 +856,11 @@
     (sub ? '<div class="detailSub">' + sub + '</div>' : '') + '</div>';
   const shortDate = (ms) => { const d = new Date(ms); return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日'; };
   const CHEVRON = '<svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+  // Claude 的额度只在本机读：Claude Code 状态栏给的数，或对话里「额度用完」的提示。
+  const sourceOf = (q) => q.id === 'claude'
+    ? (q.source === 'statusline' ? '来自 Claude Code 状态栏' : '来自对话里的额度提示')
+    : (SOURCE_OF[q.id] || '');
   const SOURCE_OF = {
-    claude: '从 Anthropic 查询，约每 5 分钟更新',
     codex: '来自 Codex 最近一次回复',
     antigravity: '来自 Antigravity 本机记录',
     cursor: '来自 Cursor 本机记录',
@@ -798,7 +910,7 @@
       html += '<div class="detail"><div class="detailHead"><span>额外积分</span><span>' + (q.credits.unlimited ? '不限量' : '余额 <b>' + esc(q.credits.balance) + '</b>') + '</span></div></div>';
     }
     if (q.observedAt) {
-      html += '<div class="note">数据' + ageText(q.observedAt) + '更新 · ' + (SOURCE_OF[q.id] || '') + '</div>';
+      html += '<div class="note">数据' + ageText(q.observedAt) + '更新 · ' + sourceOf(q) + '</div>';
     }
     return '<div class="details">' + html + '</div>';
   }
@@ -874,7 +986,7 @@
       ? shown.map(([id, name]) => {
         const mine = sessions.filter((s) => s.provider === id);
         const running = mine.filter((s) => s.status === 'running').length;
-        const text = running ? running + ' 在跑' : mine.length ? mine.length + ' 条会话' : '未发现';
+        const text = running ? running + ' 在跑' : mine.length ? mine.length + ' 个会话' : '暂无会话';
         const q = quota.find((p) => p.id === id);
         let body = '';
         if (q && q.kind === 'balance' && (q.balances || []).length) {
@@ -896,7 +1008,7 @@
         return '<div class="provider' + (expanded === id ? ' open' : '') + '" role="button" aria-expanded="' + (expanded === id) + '" data-provider="' + id + '"' + (canOpen ? ' title="展开详细用量"' : '') + '><div class="providerHead"><span>' + name + '</span>' +
           '<span class="state"><span class="led' + (mine.length ? ' on' : '') + '"></span>' + text + (canOpen ? CHEVRON : '') + '</span></div>' + body + '</div>';
       }).join('')
-      : (customizing ? '' : '<div class="note">当前未展示任何额度，点右上角「自定义」勾选</div>');
+      : (customizing ? '' : '<div class="note">还没选要显示的额度，点右上角「自定义」</div>');
     if (html !== lastQuota) { lastQuota = html; $('quota').innerHTML = html; }
   }
 
@@ -1036,6 +1148,7 @@
     // The quota block first: the height sent to the app is measured from the
     // page as it will look, so opening or folding details resizes at once.
     renderQuota();
+    renderTasks();
     // Rows still burning stay put; the list is redrawn when they are gone.
     if (!burning) {
       renderItems();
@@ -1059,7 +1172,8 @@
     });
   }
   bind($('island'), '/island');
-  bind($('peek'), '/autopeek', (on) => $('seg').classList.toggle('off', !on));
+  let peekWaitOn = true;   // 「等你时自动弹出」只在设置里改；停留时间两种弹出共用
+  bind($('peek'), '/autopeek', (on) => $('seg').classList.toggle('off', !on && !peekWaitOn));
 
   $('seg').addEventListener('click', (event) => {
     const button = event.target.closest('button');
@@ -1093,15 +1207,16 @@
       send({ kind: 'burn', scope: 'one' });   // 余烬：短促的一下
       const item = event.target.closest('.item');
       const target = sessions.find((s) => s.id === item.dataset.id);
+      const seen = target ? target.status : '';
       if (target) { target.status = 'idle'; target.finished = false; }
-      api('/dismiss?id=' + encodeURIComponent(item.dataset.id), { method: 'POST' }).catch(() => {});
+      api('/dismiss?id=' + encodeURIComponent(item.dataset.id) + '&seen=' + seen, { method: 'POST' }).catch(() => {});
       burnAway([item]).then(render);
       return;
     }
     const row = event.target.closest('.item');
     const session = row && sessions.find((s) => s.id === row.dataset.id);
     if (!session) return;
-    if (session.status === 'finished') api('/dismiss?id=' + encodeURIComponent(session.id), { method: 'POST' }).catch(() => {});
+    if (session.status === 'finished') api('/dismiss?id=' + encodeURIComponent(session.id) + '&seen=finished', { method: 'POST' }).catch(() => {});
     const kind = session.open && session.open.kind;
     if (kind === 'url') send({ kind: 'openURL', url: session.open.value });
     else if (kind === 'terminal') send({ kind: 'terminal', command: session.open.value });
@@ -1113,7 +1228,396 @@
     send({ kind: 'closePanel' });
   });
 
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') send({ kind: 'closePanel' }); });
+
+  // ── 手上的事 ─────────────────────────────────────────
+  // 同一时间只有一件「正在做」，其余都算放下了；后台按设置提醒放下的事。
+  let taskView = null;          // 后台给的 { on, doneToday, quiet, alert, tasks }
+  let openTask = null;          // 展开了更多选项的那一件（只经 showDrawer 改）
+  let renaming = null;
+  let taskEvery = 30;           // 设置里的默认间隔（分钟，0 表示不催）
+  let picking = null;           // 正在自己选提醒时间：{ id, day: 0 今天 | 1 明天, time: 'HH:MM' }
+  let confirmRemove = null;     // 点过一次「删除」的那一件
+  const flashes = new Map();    // id -> { text, until }：刚改完，行下面先说一声改成了什么
+  let lastTasks = null;
+  const UNDO_MS = 2 * 60000;
+  const EVERY = [[15, '15 分钟'], [30, '30 分钟'], [60, '1 小时'], [0, '不催']];
+  const everyText = (minutes) => (minutes === 0 ? '不催' : minutes === 60 ? '1 小时' : minutes + ' 分钟');
+  const padTime = (n) => String(n).padStart(2, '0');
+  const hhmm = (ms) => { const d = new Date(ms); return padTime(d.getHours()) + ':' + padTime(d.getMinutes()); };
+  // 今天的只写钟点，明天的写「明天」，再往后写日期。
+  function dayTime(ms) {
+    const at = new Date(ms);
+    const now = new Date();
+    const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+    return (days === 0 ? '' : days === 1 ? '明天 ' : (at.getMonth() + 1) + ' 月 ' + at.getDate() + ' 日 ') + hhmm(ms);
+  }
+  function span(ms) {
+    const m = Math.max(0, Math.floor(ms / 60000));
+    if (m < 60) return m + ' 分钟';
+    const h = Math.floor(m / 60);
+    return h + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : '');
+  }
+  // 正在做的那件放最上面，其余按记下的先后。
+  const openTasks = () => (taskView && Array.isArray(taskView.tasks) ? taskView.tasks.filter((t) => !t.doneAt).sort((a, b) => Number(b.focus) - Number(a.focus)) : []);
+  const recentlyDone = () => (taskView && Array.isArray(taskView.tasks)
+    ? taskView.tasks.filter((t) => t.doneAt && Date.now() - t.doneAt < UNDO_MS).sort((a, b) => b.doneAt - a.doneAt)[0] : null);
+
+  function taskMeta(t) {
+    const now = Date.now();
+    const flash = flashes.get(t.id);
+    if (flash && flash.until > now) return [flash.text, false, true];
+    const due = t.dueAt && t.dueAt > now ? ' · ' + dayTime(t.dueAt) + ' 提醒你' : '';
+    if (t.focus) return [(now - (t.focusSince || now) < 60000 ? '刚开始' : '做了 ' + span(now - t.focusSince)) + (t.mutedToday ? ' · 今天不再提醒' : due), false];
+    if (t.mutedToday) return ['今天不再提醒', false];
+    if (t.snoozeUntil > now) return [dayTime(t.snoozeUntil) + ' 再提醒你', false];
+    if (t.dueAt && t.dueAt > now) return [dayTime(t.dueAt) + ' 提醒你', false];
+    if (t.dueAt) return [now - t.dueAt < 60000 ? '到点了' : '到点了，过了 ' + span(now - t.dueAt), true];
+    const away = now - (t.putDownAt || t.createdAt || now);
+    const text = away < 60000 ? '刚放下' : '放下 ' + span(away);
+    return [t.quiet ? text + ' · 催了 3 次没理，先不催了' : text, away >= 60 * 60000 || t.quiet];
+  }
+
+  // 刚改完：行下面先用橙色说一声改成了什么，过一会儿换回平常的样子。
+  function flashTask(id, text) {
+    const entry = { text, until: Date.now() + 2600 };
+    flashes.set(id, entry);
+    lastTasks = null;
+    setTimeout(() => {
+      if (flashes.get(id) !== entry) return;   // 已经换成新的确认语，由新的那条收尾
+      flashes.delete(id); lastTasks = null; renderTasks();
+    }, 2700);
+  }
+
+  const MORE_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+  const TICK_ICON = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+
+  // 「⋯」展开的设置：每组上面一句话说清楚是干什么的，当前选中的高亮。
+  function drawerHtml(t) {
+    const now = Date.now();
+    const due = t.dueAt && t.dueAt > now ? t.dueAt : null;
+    const mine = t.every ?? taskEvery;
+    const pick = picking && picking.id === t.id ? picking : null;
+    if (pick) rebasePick(pick);
+    const everyOpts = EVERY.map(([v, name]) => '<button class="opt' + (mine === v ? ' on' : '') + '" data-every="' + v + '">'
+      + name + (v === taskEvery ? '<span class="optNote">默认</span>' : '') + '</button>').join('');
+    return '<div class="taskDrawer">' +
+      '<div class="drawerGroup">' +
+        '<div class="drawerHead"><span>什么时候提醒你</span>' +
+          (due ? '<span class="drawerNow">已定 ' + dayTime(due) + '<button class="linkBtn" data-due="none">取消</button></span>' : '') + '</div>' +
+        '<div class="drawerRow">' +
+          '<button class="opt" data-due="30">半小时后</button><button class="opt" data-due="60">1 小时后</button>' +
+          '<button class="opt" data-due="morning">明早 9 点</button>' +
+          '<button class="opt' + (pick ? ' on' : '') + '" data-due="pick">自己选…</button></div>' +
+        (pick ? '<div class="drawerRow pickRow">' +
+          '<span class="daySeg"><button class="segBtn' + (pick.day === 0 ? ' on' : '') + '" data-pick-day="0">今天</button>' +
+          '<button class="segBtn' + (pick.day === 1 ? ' on' : '') + '" data-pick-day="1">明天</button></span>' +
+          '<input class="pickTime" type="time" data-pick-time value="' + pick.time + '" aria-label="提醒时间">' +
+          '<button class="opt primary" data-due="picked"' + (pickOk(pick) ? '' : ' disabled') + '>定好了</button>' +
+          (pickedAt(pick) <= now ? '<span class="pickHint">时间已过</span>' : '') + '</div>' : '') +
+      '</div>' +
+      '<div class="drawerGroup">' +
+        '<div class="drawerHead"><span>' + (t.focus ? '放下以后，' : '放着没做时，') + '隔多久催你一次</span>' +
+          (t.focus ? '<span class="drawerNote">正在做，现在不催</span>' : '') + '</div>' +
+        '<div class="drawerRow">' + everyOpts + '</div>' +
+      '</div>' +
+      '<div class="drawerActs">' +
+        (t.focus ? '<button class="linkBtn" data-task-act="putdown">先放下</button>' : '<button class="linkBtn" data-task-act="focus">开始做</button>') +
+        (t.mutedToday ? '' : '<button class="linkBtn" data-task-act="mute">今天不再提醒</button>') +
+        '<button class="linkBtn danger" data-task-act="remove">' + (confirmRemove === t.id ? '确定删除？' : '删除') + '</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function showDrawer(id) {
+    if (id !== openTask) { picking = null; confirmRemove = null; }
+    openTask = id;
+    lastTasks = null;
+  }
+
+  function pickedAt(pick) {
+    if (!/^\d{2}:\d{2}$/.test(pick.time)) return NaN;
+    const [h, m] = pick.time.split(':').map(Number);
+    const d = new Date(pick.today);
+    d.setDate(d.getDate() + pick.day);
+    d.setHours(h, m, 0, 0);
+    return d.getTime();
+  }
+  const pickOk = (pick) => pickedAt(pick) > Date.now();
+  const startOfToday = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+  // 选到一半过了午夜：已选的那天不变，只把「今天/明天」换成按现在说。
+  // 选的那天已经成了昨天的，留着让它显示「时间已过」，等你重选。
+  function rebasePick(pick) {
+    const today = startOfToday();
+    if (pick.today === today) return;
+    const chosen = new Date(pick.today);
+    chosen.setDate(chosen.getDate() + pick.day);
+    const day = Math.round((chosen.getTime() - today) / 86400000);
+    if (day >= 0 && day <= 1) Object.assign(pick, { today, day });
+  }
+  // 自己选时间时先给一个下一个整点；过了晚上十一点就默认明天早上 9 点。
+  function startPicking(t) {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const dayOf = (ms) => { const d = new Date(ms); return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - today) / 86400000); };
+    // 已经定在今天或明天的，从那个时间改起。
+    if (t.dueAt && t.dueAt > now.getTime() && dayOf(t.dueAt) <= 1) {
+      picking = { id: t.id, today, day: dayOf(t.dueAt), time: hhmm(t.dueAt) };
+      return;
+    }
+    if (now.getHours() >= 23) { picking = { id: t.id, today, day: 1, time: '09:00' }; return; }
+    const next = new Date(now.getTime() + 60 * 60000);
+    next.setMinutes(0, 0, 0);
+    picking = { id: t.id, today, day: dayOf(next.getTime()), time: hhmm(next.getTime()) };
+  }
+
+  function taskHtml(t) {
+    const [meta, stale, flash] = taskMeta(t);
+    const right = t.focus ? '<span class="nowTag">正在做</span>'
+      : t.every === 0 ? '<span class="every">不催</span>'
+      : t.every ? '<span class="every">每 ' + everyText(t.every) + '</span>' : '';
+    const title = renaming === t.id
+      ? '<textarea class="renameInput" data-rename rows="1" maxlength="200" spellcheck="false" aria-label="改名">' + esc(t.text) + '</textarea>'
+      : '<div class="taskTitle" data-task-act="rename" title="点一下改名">' + esc(t.text) + '</div>';
+    return '<div class="task' + (t.focus ? ' now' : '') + (openTask === t.id ? ' open' : '') + '" data-task="' + esc(t.id) + '">' +
+      '<div class="taskBody burnable" data-task-act="row">' +
+        '<button class="tick" data-task-act="done" aria-label="做完了" title="做完了">' + TICK_ICON + '</button>' +
+        '<div class="taskText">' + title + '<div class="taskMeta' + (stale ? ' stale' : '') + (flash ? ' flash' : '') + '">' + esc(meta) + '</div></div>' +
+        right +
+        '<button class="taskMore" data-task-act="more" aria-label="更多" title="提醒时间、删除">' + MORE_ICON + '</button>' +
+      '</div>' + (openTask === t.id ? drawerHtml(t) : '') + '</div>';
+  }
+
+  function renderTasks() {
+    const section = $('tasksSection');
+    const on = Boolean(taskView && taskView.on !== false);
+    if (section.hidden === on) section.hidden = !on;
+    if (!on) return;
+    const list = openTasks();
+    const done = recentlyDone();
+    const head = '手上的事' + (taskView.doneToday ? ' · 今天做完 ' + taskView.doneToday + ' 件' : '');
+    if ($('tasksHead').textContent !== head) $('tasksHead').textContent = head;
+    $('undoDone').hidden = !done;
+    if (done) $('undoDone').dataset.id = done.id;
+    if (burning) return;
+    const html = list.map(taskHtml).join('');
+    if (html !== lastTasks && !renaming) {
+      lastTasks = html;
+      $('tasks').innerHTML = html;
+    } else if (html !== lastTasks && renaming && !$('tasks').querySelector('[data-rename]')) {
+      lastTasks = html;
+      $('tasks').innerHTML = html;
+    }
+  }
+
+  // 返回是否记上了：后台没响应或写盘失败时为 false。
+  const taskPost = (path, body) => api(path, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) })
+    .then((r) => r.json()).then((reply) => {
+      if (!reply || !reply.ok || !reply.tasks) return false;
+      taskView = reply.tasks; renderTasks(); syncHeight(true);
+      return true;
+    })
+    .catch(() => false);
+
+  // 多行框跟着字数变高；记一件事是一句话，粘贴进来的换行换成空格。
+  function grow(field) {
+    if (/\n/.test(field.value)) field.value = field.value.replace(/\s*\n\s*/g, ' ');
+    const before = field.style.height;
+    const style = getComputedStyle(field);
+    field.style.height = 'auto';
+    field.style.height = field.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) + 'px';
+    if (field.style.height !== before) syncHeight(true);
+  }
+  $('undoDone').addEventListener('click', () => {
+    const id = $('undoDone').dataset.id;
+    if (id) taskPost('/tasks/undo?id=' + encodeURIComponent(id));
+  });
+
+  // 写了时间就先告诉你几点提醒。
+  let parseTimer = null;
+  let parseSeq = 0;
+  $('taskInput').addEventListener('input', () => {
+    grow($('taskInput'));
+    clearTimeout(parseTimer);
+    const text = $('taskInput').value.trim();
+    if (!text) { $('taskWhen').hidden = true; return; }
+    parseTimer = setTimeout(async () => {
+      const mine = ++parseSeq;
+      try {
+        const body = await (await api('/tasks/parse?text=' + encodeURIComponent(text))).json();
+        if (mine !== parseSeq) return;
+        $('taskWhen').classList.remove('err');
+        $('taskWhen').hidden = !body.dueAt;
+        if (body.dueAt) $('taskWhen').textContent = dayTime(body.dueAt) + ' 提醒你';
+      } catch { $('taskWhen').hidden = true; }
+    }, 120);
+  });
+  $('taskInput').addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) return;   // 输入法选字时的回车不算
+    // esc：写了字先清掉；空着再按就照常关面板。
+    if (event.key === 'Escape' && $('taskInput').value) {
+      event.preventDefault();
+      event.stopPropagation();
+      $('taskInput').value = '';
+      clearTimeout(parseTimer); parseSeq++;   // 还没回来的时间识别作废
+      $('taskWhen').hidden = true;
+      grow($('taskInput'));
+      return;
+    }
+    if (event.key !== 'Enter' && event.key !== 'Tab') return;
+    if (event.shiftKey && event.key === 'Tab') return;
+    const text = $('taskInput').value.trim();
+    // 空框按 Tab 照常把焦点移走；空框回车什么也不做。
+    if (!text) { if (event.key === 'Enter') event.preventDefault(); return; }
+    event.preventDefault();
+    if (addingTask) return;
+    addingTask = true;
+    // 记上了才清空，输入框留着可以接着记下一件；没记上就把字留着，再按一次回车。
+    taskPost('/tasks/add', { text, focus: event.key === 'Tab' }).then((ok) => {
+      addingTask = false;
+      if (ok) {
+        if ($('taskInput').value.trim() === text) { $('taskInput').value = ''; grow($('taskInput')); }
+        $('taskWhen').hidden = true;
+        $('taskWhen').classList.remove('err');
+        return;
+      }
+      $('taskWhen').textContent = '没记上，再按一次回车';
+      $('taskWhen').classList.add('err');
+      $('taskWhen').hidden = false;
+    });
+  });
+  let addingTask = false;
+
+  function nextMorning() {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    d.setHours(9, 0, 0, 0);
+    return d.getTime();
+  }
+  // 改名只认编辑框所在的那一行，不认全局记的那件，免得把一件的字存到另一件上。
+  // 保存或取消一次就结束：编辑框摘掉 data-rename，列表动画时它暂时还在，之后失焦、按键都不会再提交。
+  function finishRename(save) {
+    const field = $('tasks').querySelector('[data-rename]');
+    const id = field?.closest('[data-task]')?.dataset.task;
+    field?.removeAttribute('data-rename');
+    renaming = null;
+    lastTasks = null;
+    if (save && id && field.value.trim()) taskPost('/tasks/update', { id, text: field.value.trim() });
+    renderTasks();
+    syncHeight(true);
+  }
+
+  // 自己选的钟点先记下来，后台刷新时重画也不会把你正在填的冲掉。
+  $('tasks').addEventListener('input', (event) => {
+    if (event.target.matches('[data-rename]')) { grow(event.target); return; }
+    if (!event.target.matches('[data-pick-time]') || !picking) return;
+    picking.time = event.target.value;
+    syncPickHint(event.target.parentElement);
+    lastTasks = null;
+  });
+  function syncPickHint(row) {
+    const past = pickedAt(picking) <= Date.now();
+    const hint = row.querySelector('.pickHint');
+    if (past && !hint) row.insertAdjacentHTML('beforeend', '<span class="pickHint">时间已过</span>');
+    if (!past && hint) hint.remove();
+    const ok = row.querySelector('[data-due="picked"]');
+    if (ok) ok.disabled = !pickOk(picking);
+  }
+
+  $('tasks').addEventListener('keydown', (event) => {
+    if (!event.target.matches('[data-rename]') || event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter') { event.preventDefault(); finishRename(true); }
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finishRename(false); }
+  });
+  $('tasks').addEventListener('focusout', (event) => { if (event.target.matches('[data-rename]')) finishRename(true); });
+
+  $('tasks').addEventListener('click', (event) => {
+    const row = event.target.closest('[data-task]');
+    if (!row) return;
+    const id = row.dataset.task;
+    const t = openTasks().find((x) => x.id === id);
+    if (!t) return;
+    if (event.target.closest('input, textarea')) return;
+    const closeDrawer = () => showDrawer(null);
+    const due = event.target.closest('[data-due]')?.dataset.due;
+    if (due === 'pick') {
+      if (picking && picking.id === id) picking = null; else startPicking(t);
+      lastTasks = null; renderTasks(); syncHeight(true);
+      if (picking) $('tasks').querySelector('[data-pick-time]')?.focus();
+      return;
+    }
+    if (due) {
+      const dueAt = due === 'none' ? null : due === 'morning' ? nextMorning()
+        : due === 'picked' ? pickedAt(picking) : Date.now() + Number(due) * 60000;
+      if (due === 'picked' && !pickOk(picking)) { lastTasks = null; renderTasks(); return; }   // 过了的或没填的时间：先改
+      closeDrawer();
+      taskPost('/tasks/update', { id, dueAt }).then((ok) => {
+        flashTask(id, !ok ? '没改上，再试一次' : dueAt === null ? '好，取消了定时提醒' : '好，' + dayTime(dueAt) + ' 提醒你');
+        renderTasks(); syncHeight(true);
+      });
+      renderTasks(); syncHeight(true);
+      return;
+    }
+    const pickDay = event.target.closest('[data-pick-day]')?.dataset.pickDay;
+    if (pickDay !== undefined && picking) { picking.today = startOfToday(); picking.day = Number(pickDay); lastTasks = null; renderTasks(); syncHeight(true); return; }
+    const every = event.target.closest('[data-every]')?.dataset.every;
+    if (every !== undefined) {
+      const minutes = Number(every);
+      closeDrawer();
+      // 选的正好是默认值：跟着设置走，以后改默认也一起变。
+      taskPost('/tasks/update', { id, every: minutes === taskEvery ? null : minutes }).then((ok) => {
+        const timed = t.dueAt && t.dueAt > Date.now() && !t.mutedToday;
+        flashTask(id, !ok ? '没改上，再试一次'
+          : minutes === 0 ? (timed ? '好，不催了，到点照样提醒' : '好，这件不催了')
+          : '好，' + (t.focus ? '放下后' : '') + '每 ' + everyText(minutes) + '催一次');
+        renderTasks(); syncHeight(true);
+      });
+      renderTasks(); syncHeight(true);
+      return;
+    }
+    const act = event.target.closest('[data-task-act]')?.dataset.taskAct;
+    if (act === 'done') {
+      send({ kind: 'burn', scope: 'one' });
+      showDrawer(null);
+      t.doneAt = Date.now();
+      api('/tasks/done?id=' + encodeURIComponent(id), { method: 'POST' })
+        .then((r) => r.json()).then((reply) => { if (reply && reply.tasks) taskView = reply.tasks; }).catch(() => {});
+      burnAway([row]).then(() => { lastTasks = null; renderTasks(); syncHeight(true); });
+      return;
+    }
+    if (act === 'more') { showDrawer(openTask === id ? null : id); renderTasks(); syncHeight(true); return; }
+    if (act === 'rename') {
+      if (burning) return;   // 刚点了做完了、列表还在动，等它停下再改
+      closeDrawer(); renaming = id; renderTasks();
+      const field = $('tasks').querySelector('[data-rename]');
+      if (field) { grow(field); field.focus(); field.setSelectionRange(field.value.length, field.value.length); }
+      syncHeight(true);
+      return;
+    }
+    // 删除点两次：第一次变成「确定删除？」。
+    if (act === 'remove' && confirmRemove !== id) { confirmRemove = id; lastTasks = null; renderTasks(); return; }
+    if (act === 'remove') { closeDrawer(); taskPost('/tasks/remove?id=' + encodeURIComponent(id)); return; }
+    if (act === 'mute') {
+      closeDrawer();
+      taskPost('/tasks/mute-today', { ids: [id] }).then((ok) => { flashTask(id, ok ? '好，今天不再提醒这件' : '没改上，再试一次'); renderTasks(); });
+      return;
+    }
+    if (act === 'putdown') { closeDrawer(); taskPost('/tasks/focus?id='); return; }
+    if (act === 'focus' || (act === 'row' && !t.focus)) { closeDrawer(); taskPost('/tasks/focus?id=' + encodeURIComponent(id)); return; }
+    if (act === 'row') { showDrawer(openTask === id ? null : id); renderTasks(); syncHeight(true); }
+  });
+  $('tasks').addEventListener('contextmenu', (event) => {
+    const row = event.target.closest('[data-task]');
+    if (!row) return;
+    event.preventDefault();
+    showDrawer(row.dataset.task);
+    renderTasks();
+    syncHeight(true);
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) return;   // 输入法选字时的 esc 只取消选字
+    if (event.key === 'Escape' && !event.defaultPrevented) send({ kind: 'closePanel' });
+  });
 
   // Called by the app each time the panel opens, to replay the content rise.
   // Asks again straight away, in case a request went stale while hidden.
@@ -1129,6 +1633,8 @@
     expanded = null;
     customizing = false;
     lastPicker = null;
+    showDrawer(null);
+    renderTasks();
     window.__resync();
     loadQuota();
     tab = mostUrgent();
@@ -1184,6 +1690,8 @@
         const was = new Map(sessions.map((s) => [s.id, s.status]));
         sessions = Array.isArray(data.sessions) ? data.sessions : [];
         if (data.providers) providers = data.providers;
+        if (data.tasks) taskView = data.tasks;
+        if (data.taskPrefs && Number.isFinite(data.taskPrefs.every)) taskEvery = data.taskPrefs.every;
         if (data.quotaShown) quotaShown = data.quotaShown;
         if (Array.isArray(data.quotaOrder)) quotaOrder = data.quotaOrder;
         document.documentElement.dataset.theme = data.theme || 'dark';
@@ -1195,7 +1703,8 @@
         if (seen === writes) { // otherwise a click landed mid-read and this answer predates it
           setOn($('island'), data.islandEnabled !== false);
           setOn($('peek'), data.autoPeek !== false);
-          $('seg').classList.toggle('off', data.autoPeek === false);
+          peekWaitOn = data.peekWait !== false;
+          $('seg').classList.toggle('off', data.autoPeek === false && !peekWaitOn);
           setSeconds(data.peekSeconds || 6);
         }
         showVersion(data.version, data.update);
@@ -1203,7 +1712,7 @@
       } catch (error) {
         if (!resyncing && error.name !== 'AbortError') {
           document.body.classList.add('offline');
-          $('islandLabel').textContent = '后台未运行';
+          $('islandLabel').textContent = '正在连接…';
         }
         if (!resyncing) await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
       } finally {

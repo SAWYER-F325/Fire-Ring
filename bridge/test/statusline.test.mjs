@@ -22,7 +22,7 @@ const session = {
 test('the status line keeps only the limit numbers and prints a short line', () => {
   const out = execFileSync(process.execPath, [script], { input: JSON.stringify(session), env: { ...process.env, FIRE_RING_DATA_DIR: dir } }).toString();
   assert.match(out, /5 小时 剩 59%/);
-  assert.match(out, /本周 剩 88%/);
+  assert.match(out, /每周 剩 88%/);
   const saved = JSON.parse(fs.readFileSync(STATUSLINE_FILE, 'utf8'));
   assert.deepEqual(Object.keys(saved).sort(), ['observedAt', 'rate_limits']);
   assert.ok(!JSON.stringify(saved).includes('not-kept') && !JSON.stringify(saved).includes('/somewhere'));

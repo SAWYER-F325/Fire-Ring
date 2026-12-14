@@ -56,6 +56,7 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     private var hotKey: GlobalHotKey?
 
     private let settings = SettingsPanel()
+    private let capture = CapturePanel()
     private let bridge = BridgeProcess()
     private lazy var preferences = PreferencesWindow(
         tokenScript: { [unowned self] in self.tokenScript() },
@@ -157,12 +158,14 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
 
         setupStatusItem()
-        hotKey = GlobalHotKey(
-            onPreferences: { [weak self] in
+        setupCapture()
+        hotKey = GlobalHotKey(actions: [
+            .prefs: { [weak self] in
                 self?.settings.close()
                 self?.preferences.show()
-            }
-        )
+            },
+            .capture: { [weak self] in self?.openCapture() },
+        ])
         startPointerTracking()
         startWatchdog()
         AlertCenter.shared.start()
@@ -260,8 +263,9 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     }
 
     private func pollAlerts() {
-        guard let url = URL(string: Self.bridgeURL + "/alerts") else { return }
-        Self.localSession.dataTask(with: url) { [weak self] data, _, _ in
+        BridgeToken.handOut()
+        guard let request = Self.bridgeRequest("/alerts") else { return }
+        Self.localSession.dataTask(with: request) { [weak self] data, _, _ in
             guard let data, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let seq = (body["seq"] as? NSNumber)?.intValue else { return }
             let events = body["events"] as? [[String: Any]] ?? []
@@ -382,21 +386,10 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     }
 
     /// The bridge's shared secret, handed to the pages so a website cannot pose
-    /// as them. Whichever of the app and the bridge starts first creates it.
+    /// as them.
     private func tokenScript() -> WKUserScript {
-        let manager = FileManager.default
-        let dir = FireRingPaths.data
-        let file = dir.appendingPathComponent("token")
-        var token = ((try? String(contentsOf: file, encoding: .utf8)) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if token.isEmpty {
-            token = UUID().uuidString.lowercased()
-            try? manager.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? token.write(to: file, atomically: true, encoding: .utf8)
-            try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-        }
-        return WKUserScript(
-            source: "window.__BRIDGE_TOKEN__ = \"\(token)\";",
+        WKUserScript(
+            source: "window.__BRIDGE_TOKEN__ = \"\(BridgeToken.current())\";",
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
@@ -570,6 +563,25 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         settings.toggle(relativeTo: button)
     }
 
+    private func setupCapture() {
+        let controller = WKUserContentController()
+        controller.add(self, name: "capture")
+        controller.addUserScript(
+            WKUserScript(source: "window.__NOTCH__ = \(notchGeometryJSON());", injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        controller.addUserScript(tokenScript())
+        let config = WKWebViewConfiguration()
+        config.userContentController = controller
+        capture.load(config: config, delegate: self)
+    }
+
+    /// 随手记：从快捷键、刘海、菜单栏右键菜单打开。
+    @objc func openCapture() {
+        settings.close()
+        guard let screen else { return }
+        capture.toggle(on: screen)
+    }
+
     private func togglePanelFromNotch() {
         if let button = statusItem?.button {
             settings.toggle(relativeTo: button)
@@ -582,6 +594,16 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
 
     private static let bridgeURL = "http://127.0.0.1:47821"
 
+    /// Every call to the bridge carries the token: the loopback port is shared by
+    /// all accounts on this Mac, so the bridge answers nothing without it.
+    static func bridgeRequest(_ path: String, method: String = "GET") -> URLRequest? {
+        guard let url = URL(string: bridgeURL + path) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue(BridgeToken.current(), forHTTPHeaderField: "X-Bridge-Token")
+        return request
+    }
+
     /// 只连本机后台，不经过任何代理。
     private static let localSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -592,8 +614,8 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
 
     private func showStatusMenu() {
         settings.close()
-        guard let url = URL(string: Self.bridgeURL + "/state") else { return }
-        Self.localSession.dataTask(with: url) { [weak self] data, _, _ in
+        guard let request = Self.bridgeRequest("/state") else { return }
+        Self.localSession.dataTask(with: request) { [weak self] data, _, _ in
             var counts: (waiting: Int, running: Int)?
             if let data, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let sessions = body["sessions"] as? [[String: Any]] {
@@ -617,6 +639,9 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             menu.addItem(status)
             menu.addItem(.separator())
         }
+
+        menu.addItem(menuItem("记一件事…", #selector(openCapture)))
+        menu.addItem(.separator())
 
         let alerts = FireRingPaths.readConfig()["alerts"] as? [String: Any]
         let pausedUntil = (alerts?["pausedUntil"] as? NSNumber)?.doubleValue ?? 0
@@ -655,9 +680,7 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     }
 
     private func postBridge(_ path: String, json: [String: Any]? = nil) {
-        guard let url = URL(string: Self.bridgeURL + path) else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
+        guard var request = Self.bridgeRequest(path, method: "POST") else { return }
         if let json { request.httpBody = try? JSONSerialization.data(withJSONObject: json) }
         Self.localSession.dataTask(with: request).resume()
     }
@@ -743,6 +766,14 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             AlertCenter.shared.play(body["scope"] as? String == "all" ? "fr-blaze" : "fr-singe", volume: volume)
         case "closePanel":
             settings.close()
+        case "capture":
+            openCapture()
+        case "captureClose":
+            capture.close()
+        case "captureHeight":
+            if let height = (body["height"] as? NSNumber)?.doubleValue { capture.setHeight(CGFloat(height)) }
+        case "captureReady":
+            capture.pageReady()
         case "openPanel":
             togglePanelFromNotch()
         case "loginPrompt":
@@ -1157,6 +1188,115 @@ final class SettingsPanel {
     }
 }
 
+
+/// 随手记：快捷键按下后，刘海往下长出一行输入框。写完回车就收起，焦点不离开
+/// 原来的软件（窗口不激活 App，只接收键盘）。页面自己把这件事交给后台。
+final class CapturePanel {
+    private let width: CGFloat = 480
+    private var height: CGFloat = 150
+    private let window = KeyablePanel(
+        contentRect: NSRect(x: 0, y: -2000, width: 480, height: 150),
+        styleMask: [.borderless, .nonactivatingPanel],
+        backing: .buffered,
+        defer: false
+    )
+    private var web: WKWebView?
+    private(set) var isOpen = false
+    private var monitors: [Any] = []
+    private var screen: NSScreen?
+
+    func load(config: WKWebViewConfiguration, delegate: WKNavigationDelegate) {
+        window.isFloatingPanel = true
+        // Above the notch island, which sits one level over the menu bar.
+        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.hasShadow = false
+        window.hidesOnDeactivate = false
+        window.animationBehavior = .none
+
+        let web = AcceptsFirstMouseWebView(frame: NSRect(x: 0, y: 0, width: width, height: 400), configuration: config)
+        web.setValue(false, forKey: "drawsBackground")
+        web.navigationDelegate = delegate
+        self.web = web
+        let root = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        root.autoresizesSubviews = false
+        root.addSubview(web)
+        window.contentView = root
+        // Shown once, invisibly, so WebKit starts the page before the first use.
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderFrontRegardless()
+        if let url = Bundle.main.url(forResource: "capture", withExtension: "html") {
+            web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, !self.isOpen else { return }
+            self.window.orderOut(nil)
+        }
+    }
+
+    private func place() {
+        guard let screen else { return }
+        window.setFrame(NSRect(x: (screen.frame.midX - width / 2).rounded(), y: screen.frame.maxY - height,
+                               width: width, height: height), display: false)
+    }
+
+    func setHeight(_ next: CGFloat) {
+        let clamped = min(max(next, 80), 400)
+        guard clamped != height else { return }
+        height = clamped
+        place()
+    }
+
+    func toggle(on screen: NSScreen) {
+        if isOpen { close(); return }
+        self.screen = screen
+        isOpen = true
+        place()
+        window.alphaValue = 1
+        window.ignoresMouseEvents = false
+        window.orderFrontRegardless()
+        window.makeKey()
+        if let web { window.makeFirstResponder(web) }
+        web?.evaluateJavaScript("window.__open && window.__open()", completionHandler: nil)
+        watchOutsideClicks()
+    }
+
+    /// The page finished loading. Opened before that (a shortcut right after
+    /// launch), the card never got its open call and would stay invisible.
+    func pageReady() {
+        if isOpen { web?.evaluateJavaScript("window.__open && window.__open()", completionHandler: nil) }
+    }
+
+    func close() {
+        guard isOpen else { return }
+        isOpen = false
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        web?.evaluateJavaScript("window.__close && window.__close()", completionHandler: nil)
+        // The page folds the card back into the notch first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in
+            guard let self, !self.isOpen else { return }
+            self.window.alphaValue = 0
+            self.window.ignoresMouseEvents = true
+            self.window.orderOut(nil)
+        }
+    }
+
+    private func watchOutsideClicks() {
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
+            self?.close()
+        }) { monitors.append(monitor) }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
+            if let self, event.window !== self.window { self.close() }
+            return event
+        }) { monitors.append(monitor) }
+    }
+}
+
 /// Top-left origin, so the notch page stays put while the window's height changes.
 final class FlippedView: NSView {
     override var isFlipped: Bool { true }
@@ -1168,59 +1308,88 @@ final class KeyablePanel: NSPanel {
 
 /// A WKWebView that reacts to the very first click, so buttons work without a
 /// preceding focusing click.
+/// All of Fire Ring's pages: they talk to the bridge, so each one is handed the
+/// bridge's token as it changes (see BridgeToken).
 final class AcceptsFirstMouseWebView: WKWebView {
+    override init(frame: NSRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        BridgeToken.watch(self)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// 拼音等输入法按这里报的层级摆候选框。不报的话候选框停在菜单栏那一层，
+    /// 而 Fire Ring 的面板、刘海、记事卡片都在它上面，打字时看不见自己在选什么字。
+    @objc func windowLevel() -> Int { window?.level.rawValue ?? NSWindow.Level.normal.rawValue }
 }
 
-/// The global shortcut that opens Settings, recorded by the user in Settings
-/// (no Accessibility permission needed), with a switch to turn it off without
-/// forgetting it. None is set by default: a global shortcut takes the same keys
-/// away from every other app.
+/// Global shortcuts recorded by the user in Settings (no Accessibility
+/// permission needed), each with a switch to turn it off without forgetting it:
+/// one opens Settings, one opens the quick note under the notch. None is set by
+/// default: a global shortcut takes the same keys away from every other app.
 final class GlobalHotKey {
-    struct Combo: Codable {
+    struct Combo: Codable, Equatable {
         let keyCode: UInt32
         let mods: UInt32     // Carbon modifier mask
         let label: String
+
+        static func == (a: Combo, b: Combo) -> Bool { a.keyCode == b.keyCode && a.mods == b.mods }
+    }
+
+    enum Slot: String, CaseIterable {
+        case prefs, capture
+
+        var comboKey: String { self == .prefs ? "hotKey.prefs" : "hotKey.capture" }
+        var enabledKey: String { self == .prefs ? "hotKey.enabled" : "hotKey.capture.enabled" }
+        var id: UInt32 { self == .prefs ? 2 : 3 }
+        var name: String { self == .prefs ? "打开设置" : "记一件事" }
     }
 
     static let changed = Notification.Name("FireRing.globalHotKeysChanged")
-    private static let comboKey = "hotKey.prefs"
-    private static let enabledKey = "hotKey.enabled"
 
-    static var combo: Combo? {
-        guard let data = UserDefaults.standard.data(forKey: comboKey) else { return nil }
+    static func combo(_ slot: Slot) -> Combo? {
+        guard let data = UserDefaults.standard.data(forKey: slot.comboKey) else { return nil }
         return try? JSONDecoder().decode(Combo.self, from: data)
     }
 
-    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+    static func isEnabled(_ slot: Slot) -> Bool { UserDefaults.standard.bool(forKey: slot.enabledKey) }
 
-    /// Re-registers and returns why the shortcut could not be used, if it could not.
-    private static func apply() -> String? {
-        var error: String?
-        NotificationCenter.default.post(name: changed, object: nil, userInfo: ["reply": { (e: String?) in error = e }])
-        return error
+    /// Re-registers and returns why this slot's shortcut could not be used, if it could not.
+    private static func apply(_ slot: Slot) -> String? {
+        var errors: [Slot: String] = [:]
+        NotificationCenter.default.post(name: changed, object: nil, userInfo: ["reply": { (e: [Slot: String]) in errors = e }])
+        return errors[slot]
     }
 
     /// Saves (or clears, with nil) the shortcut. A new one is switched on.
-    static func set(_ combo: Combo?) -> String? {
-        if let combo, let data = try? JSONEncoder().encode(combo) {
-            UserDefaults.standard.set(data, forKey: comboKey)
-            UserDefaults.standard.set(true, forKey: enabledKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: comboKey)
-            UserDefaults.standard.set(false, forKey: enabledKey)
+    static func set(_ slot: Slot, _ combo: Combo?) -> String? {
+        if let combo, let other = Slot.allCases.first(where: { $0 != slot && Self.combo($0) == combo }) {
+            _ = apply(slot)   // the recording paused every shortcut; bring them back
+            return combo.label + " 已经用在「" + other.name + "」了"
         }
-        return apply()
+        if let combo, let data = try? JSONEncoder().encode(combo) {
+            UserDefaults.standard.set(data, forKey: slot.comboKey)
+            UserDefaults.standard.set(true, forKey: slot.enabledKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: slot.comboKey)
+            UserDefaults.standard.set(false, forKey: slot.enabledKey)
+        }
+        return apply(slot)
     }
 
-    static func setEnabled(_ on: Bool) -> String? {
-        UserDefaults.standard.set(on && combo != nil, forKey: enabledKey)
-        return apply()
+    static func setEnabled(_ slot: Slot, _ on: Bool) -> String? {
+        UserDefaults.standard.set(on && combo(slot) != nil, forKey: slot.enabledKey)
+        return apply(slot)
     }
 
     /// What Settings shows.
     static func state() -> [String: Any] {
-        ["prefs": combo?.label ?? NSNull(), "enabled": isEnabled && combo != nil]
+        [
+            "prefs": combo(.prefs)?.label ?? NSNull(), "enabled": isEnabled(.prefs) && combo(.prefs) != nil,
+            "capture": combo(.capture)?.label ?? NSNull(), "captureEnabled": isEnabled(.capture) && combo(.capture) != nil,
+        ]
     }
 
     /// Earlier builds: one on/off switch, then a shortcut for the panel too.
@@ -1229,14 +1398,16 @@ final class GlobalHotKey {
         let defaults = UserDefaults.standard
         let old = "globalHotKeys"
         if defaults.object(forKey: old) != nil {
-            if defaults.bool(forKey: old), combo == nil {
+            if defaults.bool(forKey: old), combo(.prefs) == nil {
                 let c = Combo(keyCode: UInt32(kVK_ANSI_F), mods: UInt32(shiftKey | optionKey | cmdKey), label: "⇧⌥⌘F")
-                if let data = try? JSONEncoder().encode(c) { defaults.set(data, forKey: comboKey) }
+                if let data = try? JSONEncoder().encode(c) { defaults.set(data, forKey: Slot.prefs.comboKey) }
             }
             defaults.removeObject(forKey: old)
         }
         defaults.removeObject(forKey: "hotKey.panel")
-        if defaults.object(forKey: enabledKey) == nil { defaults.set(combo != nil, forKey: enabledKey) }
+        for slot in Slot.allCases where defaults.object(forKey: slot.enabledKey) == nil {
+            defaults.set(combo(slot) != nil, forKey: slot.enabledKey)
+        }
     }
 
     // MARK: Recording
@@ -1244,8 +1415,8 @@ final class GlobalHotKey {
     private static var monitor: Any?
 
     /// Waits for the next key press in Fire Ring's own windows. Esc cancels.
-    /// The shortcut is paused meanwhile, so pressing the current one records it.
-    static func record(done: @escaping (_ error: String?) -> Void) {
+    /// Shortcuts are paused meanwhile, so pressing the current one records it.
+    static func record(_ slot: Slot, done: @escaping (_ error: String?) -> Void) {
         stopRecording()
         NotificationCenter.default.post(name: changed, object: nil, userInfo: ["pause": true])
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -1267,7 +1438,7 @@ final class GlobalHotKey {
             if flags.contains(.command) { mods |= UInt32(cmdKey); label += "⌘" }
             label += keyName(event)
             stopRecording(resume: false)
-            done(set(Combo(keyCode: UInt32(event.keyCode), mods: mods, label: label)))
+            done(set(slot, Combo(keyCode: UInt32(event.keyCode), mods: mods, label: label)))
             return nil
         }
     }
@@ -1296,22 +1467,22 @@ final class GlobalHotKey {
     // MARK: Registration
 
     private static let signature: OSType = 0x46524E47 // 'FRNG'
-    private var ref: EventHotKeyRef?
+    private var refs: [Slot: EventHotKeyRef] = [:]
     private var handlerRef: EventHandlerRef?
-    private let onPreferences: () -> Void
+    private let actions: [Slot: () -> Void]
     private var observer: NSObjectProtocol?
 
-    init(onPreferences: @escaping () -> Void) {
-        self.onPreferences = onPreferences
+    init(actions: [Slot: () -> Void]) {
+        self.actions = actions
         Self.migrate()
         installHandler()
         _ = register()
         observer = NotificationCenter.default.addObserver(forName: Self.changed, object: nil, queue: nil) { [weak self] note in
             guard let self else { return }
-            self.unregisterKey()
+            self.unregisterKeys()
             if note.userInfo?["pause"] as? Bool == true { return }
-            let error = self.register()
-            (note.userInfo?["reply"] as? (String?) -> Void)?(error)
+            let errors = self.register()
+            (note.userInfo?["reply"] as? ([Slot: String]) -> Void)?(errors)
         }
     }
 
@@ -1323,31 +1494,35 @@ final class GlobalHotKey {
             var hkID = EventHotKeyID()
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                                            nil, MemoryLayout<EventHotKeyID>.size, nil, &hkID)
-            guard status == noErr, hkID.signature == GlobalHotKey.signature else { return noErr }
+            guard status == noErr, hkID.signature == GlobalHotKey.signature,
+                  let slot = Slot.allCases.first(where: { $0.id == hkID.id }) else { return noErr }
             let target = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
-            DispatchQueue.main.async { target.onPreferences() }
+            DispatchQueue.main.async { target.actions[slot]?() }
             return noErr
         }
         InstallEventHandler(GetApplicationEventTarget(), callback, 1, &eventType, selfPtr, &handlerRef)
     }
 
-    /// Registers the shortcut when it is set and switched on; returns why it could not be.
-    private func register() -> String? {
-        guard Self.isEnabled, let c = Self.combo else { return nil }
-        let status = RegisterEventHotKey(c.keyCode, c.mods, EventHotKeyID(signature: Self.signature, id: 2),
-                                         GetApplicationEventTarget(), 0, &ref)
-        if status == noErr { return nil }
-        ref = nil
-        return c.label + " 已被别的软件占用"
+    /// Registers each shortcut that is set and switched on; returns why any could not be.
+    private func register() -> [Slot: String] {
+        var errors: [Slot: String] = [:]
+        for slot in Slot.allCases {
+            guard Self.isEnabled(slot), let c = Self.combo(slot) else { continue }
+            var ref: EventHotKeyRef?
+            let status = RegisterEventHotKey(c.keyCode, c.mods, EventHotKeyID(signature: Self.signature, id: slot.id),
+                                             GetApplicationEventTarget(), 0, &ref)
+            if status == noErr, let ref { refs[slot] = ref } else { errors[slot] = c.label + " 已被别的软件占用" }
+        }
+        return errors
     }
 
-    private func unregisterKey() {
-        if let ref { UnregisterEventHotKey(ref) }
-        ref = nil
+    private func unregisterKeys() {
+        for ref in refs.values { UnregisterEventHotKey(ref) }
+        refs = [:]
     }
 
     func unregister() {
-        unregisterKey()
+        unregisterKeys()
         if let h = handlerRef { RemoveEventHandler(h); handlerRef = nil }
     }
 
@@ -1362,3 +1537,33 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 app.delegate = island
 app.run()
+
+/// The bridge's token, in the data folder that only this account can read. The
+/// bridge writes a new one each time it starts and holds the port, so it is read
+/// fresh for every request and handed on to the pages whenever it changes.
+enum BridgeToken {
+    private static let pages = NSHashTable<WKWebView>.weakObjects()
+    private static var handedOut = ""
+    private static var handedOutAt = Date.distantPast
+
+    static func current() -> String {
+        let file = FireRingPaths.data.appendingPathComponent("token")
+        return ((try? String(contentsOf: file, encoding: .utf8)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func watch(_ page: WKWebView) {
+        pages.add(page)
+    }
+
+    /// Called once a second. A page that reloaded starts with the token it was
+    /// created with, so the current one also goes out every ten seconds.
+    static func handOut() {
+        let token = current()
+        guard !token.isEmpty, token != handedOut || Date().timeIntervalSince(handedOutAt) > 10 else { return }
+        handedOut = token
+        handedOutAt = Date()
+        let script = "window.__BRIDGE_TOKEN__ = \"\(token)\";"
+        for page in pages.allObjects { page.evaluateJavaScript(script, completionHandler: nil) }
+    }
+}

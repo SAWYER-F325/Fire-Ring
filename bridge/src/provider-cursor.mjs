@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DATA_DIR } from './config.mjs';
 import { windowOf } from './window.mjs';
+import { follow, forgetOthers } from './log-follow.mjs';
 
 let DatabaseSync = null;
 try {
@@ -18,7 +19,6 @@ const CURSOR_BUNDLE = 'com.todesktop.230313mzl4w4u92';
 
 const cursorHome = () => process.env.FIRE_RING_CURSOR_HOME || path.join(os.homedir(), '.cursor');
 const liveHooks = new Map();   // conversation_id -> { id, title, cwd, running, waiting, quietEnd, updatedAt }
-const transcriptCache = new Map();
 
 function cleanTitle(raw) {
   if (!raw || typeof raw !== 'string') return '';
@@ -81,7 +81,7 @@ export function recordCursorHook(payload, now = Date.now()) {
 
 export function clearCursorHooksForTest() {
   liveHooks.clear();
-  transcriptCache.clear();
+  forgetOthers(TRANSCRIPT, []);
 }
 
 function recentTranscripts(root, now) {
@@ -119,27 +119,31 @@ function recentTranscripts(root, now) {
   return files.sort((a, b) => b.mtime - a.mtime).slice(0, MAX_FILES);
 }
 
-function parseTranscript(file, projectSlug, mtime, now) {
-  const id = path.basename(file, '.jsonl');
-  const raw = fs.readFileSync(file, 'utf8');
-  const lines = raw.split('\n').filter((l) => l.trim());
-  if (!lines.length) return null;
-
-  let title = '';
-  let lastRole = '';
-  for (const line of lines) {
+const TRANSCRIPT = {
+  name: 'cursor',
+  start: () => ({ lines: 0, title: '', lastRole: '' }),
+  line(s, line) {
+    if (!line.trim()) return;
+    s.lines += 1;
     let rec;
     try {
       rec = JSON.parse(line);
     } catch {
-      continue;
+      return;
     }
-    if (rec.role) lastRole = rec.role;
-    if (!title && rec.role === 'user') {
-      title = cleanTitle(textOf(rec.message?.content ?? rec.content));
+    if (rec.role) s.lastRole = rec.role;
+    if (!s.title && rec.role === 'user') {
+      s.title = cleanTitle(textOf(rec.message?.content ?? rec.content));
     }
-  }
-  const active = lastRole === 'user' && now - mtime < STALE_MS;
+  },
+  result: (s, file, context) => transcriptSession(s, file, context),
+};
+
+// `running` is left to the caller: it depends on the time of each refresh,
+// while this result is kept until the transcript changes.
+function transcriptSession({ lines, title, lastRole }, file, { projectSlug, mtime }) {
+  const id = path.basename(file, '.jsonl');
+  if (!lines) return null;
   const projectLabel = projectSlug === 'empty-window' ? '' : projectSlug;
   return {
     id,
@@ -148,7 +152,7 @@ function parseTranscript(file, projectSlug, mtime, now) {
     title: title || projectLabel || 'Cursor 会话',
     project: projectLabel,
     cwd: '',
-    running: active,
+    userLast: lastRole === 'user',
     waiting: false,
     quietEnd: false,
     updatedAt: mtime,
@@ -158,20 +162,16 @@ function parseTranscript(file, projectSlug, mtime, now) {
 
 export function readCursorSessions(now = Date.now()) {
   const byId = new Map();
-  for (const { file, projectSlug, mtime, size } of recentTranscripts(cursorHome(), now)) {
-    const hit = transcriptCache.get(file);
-    let session;
-    if (hit && hit.mtime === mtime && hit.size === size) {
-      session = { ...hit.session };
-    } else {
-      try {
-        session = parseTranscript(file, projectSlug, mtime, now);
-      } catch {
-        session = null;
-      }
-      transcriptCache.set(file, { mtime, size, session });
-    }
-    if (session) byId.set(session.id, session);
+  const transcripts = recentTranscripts(cursorHome(), now);
+  forgetOthers(TRANSCRIPT, transcripts);
+  for (const { file, projectSlug, mtime, size } of transcripts) {
+    const found = follow(TRANSCRIPT, file, mtime, size, { projectSlug, mtime });
+    if (!found) continue;
+    const { userLast, ...session } = found;
+    // Left on the person's message with nothing written since: Cursor was
+    // closed or crashed. It leaves the running list without counting as done.
+    const stale = userLast && now - mtime >= STALE_MS;
+    byId.set(session.id, { ...session, running: userLast && !stale, ...(stale ? { stale: true, quietEnd: true } : {}) });
   }
 
   for (const [id, h] of liveHooks) {

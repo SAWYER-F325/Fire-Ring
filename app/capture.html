@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  /* 随手记：刘海往下长出一行输入框。和刘海一样始终是黑色。 */
+  @font-face {
+    font-family: Urbanist;
+    src: url(fonts/Urbanist-Variable.woff2) format('woff2');
+    font-weight: 100 900;
+  }
+  :root {
+    --ink: #eef1f6; --ink-2: #a8b0bd; --ink-3: rgba(238,241,246,.40);
+    --ember: #ff8a2b;
+    --ease-liquid: cubic-bezier(.2,.8,.2,1);
+    --ease-spring-soft: linear(0, 0.058, 0.194, 0.361, 0.529, 0.679, 0.802, 0.897, 0.964, 1.007, 1.032, 1.044, 1.046, 1.042, 1.035, 1.028, 1.02, 1.013, 1.008, 1);
+    --bar: 32px;
+  }
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  body {
+    font-family: Urbanist, "PingFang SC", -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased; color: var(--ink); font-size: 13px; line-height: 18px;
+  }
+  .card {
+    position: relative; width: 440px; margin: 0 auto; box-sizing: border-box;
+    padding: calc(var(--bar) + 10px) 14px 12px; background: #000; border-radius: 0 0 24px 24px;
+    box-shadow: 0 14px 40px rgba(0,0,0,.45);
+    transform-origin: 50% 0; transform: scaleY(.2); opacity: 0;
+    transition: transform 200ms var(--ease-liquid), opacity 160ms var(--ease-liquid);
+  }
+  .card.in { transform: none; opacity: 1; transition: transform 380ms var(--ease-spring-soft), opacity 160ms var(--ease-liquid); }
+  .card::before {
+    content: ''; position: absolute; left: 10%; right: 10%; bottom: -1px; height: 40px; z-index: -1; pointer-events: none;
+    background: radial-gradient(90% 100% at 50% 100%, rgba(255,138,43,.30), transparent 72%);
+  }
+  .field {
+    display: flex; align-items: flex-start; gap: 10px; min-height: 42px; padding: 11px 12px; box-sizing: border-box; border-radius: 13px;
+    background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,138,43,.55);
+  }
+  .field svg { flex: 0 0 auto; color: var(--ember); margin-top: 2px; }
+  /* 写多长都看得见：一行写不下就往下长 */
+  #q {
+    flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink);
+    font: inherit; font-size: 15px; line-height: 20px; height: 20px; caret-color: var(--ember);
+    display: block; padding: 0; margin: 0; resize: none; overflow: hidden; overflow-wrap: anywhere;
+  }
+  #q::placeholder { color: var(--ink-3); }
+  .hint { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 11px; color: var(--ink-3); min-height: 18px; }
+  .chip { padding: 1px 8px; border-radius: 999px; background: rgba(255,255,255,.08); color: var(--ink-2); white-space: nowrap; }
+  .chip.when { background: rgba(255,138,43,.22); color: #ffc08a; }
+  .chip.when[hidden] { display: none; }
+  .gap { flex: 1; }
+  .saved { color: #5fe3a1; }
+  @media (prefers-reduced-motion: reduce) { .card, .card.in { transition-duration: .01ms; } }
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <div class="field">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    <textarea id="q" rows="1" placeholder="记一件事，比如「3点前把报价单发给客户」" maxlength="200" autocomplete="off" spellcheck="false" aria-label="记一件事"></textarea>
+  </div>
+  <div class="hint" id="hint">
+    <span class="chip when" id="when" hidden></span>
+    <span class="chip">回车记下</span>
+    <span class="chip">⇥ 记下并开始做</span>
+    <span class="gap"></span>
+    <span id="note">esc 不记</span>
+  </div>
+</div>
+<script>
+  const ENDPOINT = 'http://127.0.0.1:47821';
+  const $ = (id) => document.getElementById(id);
+  const g = window.__NOTCH__ || {};
+  document.documentElement.style.setProperty('--bar', Math.round(g.barHeight || 32) + 'px');
+
+  const api = (path, options = {}) => fetch(ENDPOINT + path, {
+    cache: 'no-store', ...options, headers: { 'X-Bridge-Token': window.__BRIDGE_TOKEN__ || '' },
+  });
+  const send = (p) => { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.capture) window.webkit.messageHandlers.capture.postMessage(p); };
+
+  const input = $('q');
+  let saving = false;
+
+  function reportHeight() {
+    send({ kind: 'captureHeight', height: $('card').offsetHeight + 40 });
+  }
+
+  // 写了时间就提前告诉你会几点提醒，认错了改一下字就行。
+  let parseTimer = null;
+  let parseSeq = 0;
+  function previewWhen() {
+    clearTimeout(parseTimer);
+    const text = input.value.trim();
+    if (!text) { $('when').hidden = true; return; }
+    parseTimer = setTimeout(async () => {
+      const mine = ++parseSeq;
+      try {
+        const r = await api('/tasks/parse?text=' + encodeURIComponent(text));
+        const body = await r.json();
+        if (mine !== parseSeq) return;
+        $('when').hidden = !body.dueAt;
+        if (body.dueAt) $('when').textContent = whenText(body.dueAt) + ' 提醒你';
+      } catch { $('when').hidden = true; }
+    }, 120);
+  }
+
+  const pad = (n) => String(n).padStart(2, '0');
+  function whenText(ms) {
+    const at = new Date(ms);
+    const now = new Date();
+    const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+    const day = days === 0 ? '' : days === 1 ? '明天 ' : (at.getMonth() + 1) + ' 月 ' + at.getDate() + ' 日 ';
+    return day + pad(at.getHours()) + ':' + pad(at.getMinutes());
+  }
+
+  async function save(focus) {
+    const text = input.value.trim();
+    if (!text) { send({ kind: 'captureClose' }); return; }
+    if (saving) return;
+    saving = true;
+    try {
+      const r = await api('/tasks/add', { method: 'POST', body: JSON.stringify({ text, focus }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      input.value = '';
+      grow();
+      $('when').hidden = true;
+      $('note').textContent = focus ? '记下了，开始做' : '记下了';
+      $('note').className = 'saved';
+      setTimeout(() => send({ kind: 'captureClose' }), 260);
+    } catch {
+      $('note').textContent = '没记上，Fire Ring 后台还没准备好';
+      $('note').className = '';
+    } finally {
+      saving = false;
+    }
+  }
+
+  // 记一件事是一句话，粘贴进来的换行换成空格；框跟着字数变高。
+  function grow() {
+    if (/\n/.test(input.value)) input.value = input.value.replace(/\s*\n\s*/g, ' ');
+    input.style.height = 'auto';
+    input.style.height = input.scrollHeight + 'px';
+    reportHeight();
+  }
+  input.addEventListener('input', () => { grow(); previewWhen(); });
+  input.addEventListener('keydown', (event) => {
+    // 输入法选字时按的回车不算
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter') { event.preventDefault(); save(false); }
+    else if (event.key === 'Tab') { event.preventDefault(); save(true); }
+    else if (event.key === 'Escape') {
+      // 写了字先清掉；空着再按才收起。
+      event.preventDefault();
+      if (input.value) { input.value = ''; grow(); clearTimeout(parseTimer); parseSeq++; $('when').hidden = true; return; }
+      send({ kind: 'captureClose' });
+    }
+  });
+
+  window.__open = () => {
+    $('note').textContent = 'esc 不记';
+    $('note').className = '';
+    const card = $('card');
+    card.classList.remove('in');
+    void card.offsetHeight;
+    requestAnimationFrame(() => card.classList.add('in'));
+    input.focus();
+    input.select();
+    grow();
+    previewWhen();
+  };
+  window.__close = () => { $('card').classList.remove('in'); input.blur(); };
+
+  document.fonts.ready.then(reportHeight);
+  reportHeight();
+  send({ kind: 'captureReady' });
+</script>
+</body>
+</html>

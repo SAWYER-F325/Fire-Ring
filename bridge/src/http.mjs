@@ -15,9 +15,10 @@ import { readGrokSessions, recordGrokHook } from './provider-grok.mjs';
 import { createTracker, openedSince, statusOf } from './status.mjs';
 import { exhaustedProviders, readCodexQuota, readQuota } from './quota.mjs';
 import { createAlerts } from './alerts.mjs';
+import { createTasks, parseTaskText } from './tasks.mjs';
 import { dshIsFrontmost } from './focus.mjs';
 import { currentSessionId } from './store.mjs';
-import { DATA_DIR, PROVIDER_IDS, STATE_FILE, TOKEN_FILE, VERSION, normalizeAlerts, readConfig, resetPreferences, validProxyUrl, writeConfig } from './config.mjs';
+import { DATA_DIR, PROVIDER_IDS, PLUGIN_TOKEN_FILE, STATE_FILE, TASK_INTERVALS, TOKEN_FILE, VERSION, normalizeAlerts, writeSecret, normalizeTaskPrefs, readConfig, resetPreferences, validProxyUrl, writeConfig } from './config.mjs';
 import { buildDiagnostics } from './diagnostics.mjs';
 import { currentRoute } from './egress.mjs';
 import { checkForUpdate, downloadUpdate, startUpdateChecks, updateStatus } from './update.mjs';
@@ -27,17 +28,22 @@ import {
 } from './integrations.mjs';
 import { deleteKey, hasKey, lastBalance, refreshBalanceNow, saveKey, validKeyShape } from './deepseek-balance.mjs';
 
-// A small JSON body (the API key), never put in a URL where logs could keep it.
-function readJsonBody(req, limit = 2048) {
+// Small JSON bodies keep private inputs out of URLs.
+function readJsonBody(req, limit = 2048, { destroyOnLimit = true } = {}) {
   return new Promise((resolve) => {
     let size = 0;
     const chunks = [];
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > limit) { req.destroy(); resolve(null); return; }
+      if (size > limit) {
+        if (destroyOnLimit) req.destroy();
+        resolve(null);
+        return;
+      }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (size > limit) return;
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch {
@@ -103,24 +109,53 @@ function writeState(next) {
   }
 }
 
-// The notch and panel pages load from file://, so their Origin is "null", which
-// a sandboxed iframe on any website can also claim. The token tells them apart;
-// the app reads the same file and hands it to its pages.
-function loadToken() {
+// Every request has to carry a token. The loopback port is shared by every
+// account on the Mac, and any program can write whatever Origin it likes, so the
+// Origin alone proves nothing. The data folder, and so the token files, can be
+// read by this account only.
+//
+// The main token is new on every start and is written only once this bridge
+// holds the port. A program of another account that grabs the port while the
+// bridge is down may collect what the app sends it, but that token is already
+// dead: the next bridge to start uses a new one. The app, its pages and the hook
+// relay read the file, so they follow along.
+//
+// The DeepSeek Harness plugin cannot read files; its token is written into the
+// plugin when it is installed, so it stays the same and may do only what the
+// plugin needs (PLUGIN_PATHS), seeing no sessions or tasks.
+function privateDataDir() {
+  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(DATA_DIR, 0o700); } catch { /* keep going with what we have */ }
+}
+
+function loadPluginToken() {
   try {
-    const existing = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
-    if (existing) return existing;
+    const existing = fs.readFileSync(PLUGIN_TOKEN_FILE, 'utf8').trim();
+    if (/^[A-Za-z0-9-]{16,}$/.test(existing)) {
+      try { fs.chmodSync(PLUGIN_TOKEN_FILE, 0o600); } catch { /* read-only volume */ }
+      return existing;
+    }
   } catch {
     /* first run */
   }
   const token = crypto.randomUUID();
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(TOKEN_FILE, token, { mode: 0o600 });
+  writeSecret(PLUGIN_TOKEN_FILE, token);
   return token;
 }
 
+const PLUGIN_PATHS = new Set(['/state', '/island', '/dsh-live', '/opened', '/log']);
+
+const sameSecret = (given, secret) => {
+  if (typeof given !== 'string' || !secret) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(secret);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
 export function startStateServer(port = STATE_PORT) {
-  const token = loadToken();
+  privateDataDir();
+  const token = crypto.randomUUID();
+  const pluginToken = loadPluginToken();
   let state = readState();
   let pendingOpen = null; // { id, at }, consumed by the DSH plugin
   // DeepSeek Harness 界面上的实时状态，由插件上报；比它写到硬盘的缓存早一两秒。
@@ -128,7 +163,7 @@ export function startStateServer(port = STATE_PORT) {
   const LIVE_FRESH_MS = 15_000;
   const liveDsh = () => (dshLive && Date.now() - dshLive.at < LIVE_FRESH_MS ? dshLive : null);
   const pendingInteractions = new Map(); // reported by the DSH plugin
-  const rejectedOrigins = new Set();
+  const rejectedOrigins = new Map();   // key -> { at, count }
 
   const tracker = createTracker({
     finished: state.finishedAt,
@@ -139,6 +174,11 @@ export function startStateServer(port = STATE_PORT) {
   });
 
   const alerts = createAlerts({ codexQuota: () => readCodexQuota(), deepseekBalance: () => lastBalance() });
+  const tasks = createTasks();
+  // 任务提醒等 App 第一次来取提醒、记下起点之后再算，免得刚启动就到点的那条被当成旧的跳过。
+  // 没有 App 来取（单独跑后台时）最多等 15 秒。
+  const startedAt = Date.now();
+  let alertsPolled = false;
   let demo = { seq: 0, kind: null };   // 设置里「试一下」让刘海弹出的演示
 
   let snapshot = [];
@@ -154,7 +194,7 @@ export function startStateServer(port = STATE_PORT) {
       .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
     const cfg = readConfig();
     const next = JSON.stringify([notchPrefs(state), updateBadge(), cfg.providers, cfg.quota, cfg.quotaOrder, cfg.theme,
-      alerts.latest().seq, demo.seq, shown]);
+      alerts.latest().seq, demo.seq, shown, tasks.view(), cfg.tasks]);
     if (next === fingerprint) return;
     fingerprint = next;
     revision += 1;
@@ -262,6 +302,15 @@ export function startStateServer(port = STATE_PORT) {
     decorate();
     logChanges();
     try { alerts.observe(snapshot); } catch (error) { console.error('alerts failed:', error.message); }
+    try {
+      const fired = alertsPolled || Date.now() - startedAt > 15_000 ? tasks.tick() : null;
+      if (fired) {
+        const byId = new Map(tasks.view().tasks.map((task) => [task.id, task]));
+        alerts.tasks(fired, byId, { islandEnabled: state.islandEnabled });
+      }
+    } catch (error) {
+      console.error('task reminders failed:', error.message);
+    }
     publish();
   }
 
@@ -298,26 +347,118 @@ export function startStateServer(port = STATE_PORT) {
     try { refresh(); } catch (error) { console.error('refresh failed:', error.message); }
   }, REFRESH_MS);
 
-  function access(req) {
-    if (!LOCAL_HOST.test(req.headers.host ?? '')) return { ok: false };
-    const origin = req.headers.origin;
-    if (!origin) return { ok: true, trusted: false };
-    if (LOCAL_ORIGIN.test(origin) || origin === DSH_ORIGIN) return { ok: true, trusted: true, origin };
-    if (origin === 'null') {
-      // A preflight cannot carry the token; the request that follows must.
-      const allowed = req.method === 'OPTIONS' || req.headers['x-bridge-token'] === token;
-      return allowed ? { ok: true, trusted: true, origin } : { ok: false, origin };
+  async function writeTask(action, req, param, json) {
+    const invalid = () => json({ ok: false }, 400);
+    let id = param('id');
+    let body;
+    if (['add', 'update', 'snooze', 'mute-today', 'touch', 'prefs'].includes(action)) {
+      body = await readJsonBody(req, 4096, { destroyOnLimit: false });
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return invalid();
     }
-    return { ok: false, origin };
+    let ok;
+    let task;
+    let ids = [];
+    switch (action) {
+      case 'add':
+        if (typeof body.text !== 'string' || (Object.hasOwn(body, 'focus') && typeof body.focus !== 'boolean')) return invalid();
+        task = tasks.add(body.text, { focus: body.focus });
+        if (!task) return invalid();
+        id = task.id;
+        ok = true;
+        break;
+      case 'update':
+        id = body.id;
+        if (typeof id !== 'string' || !id.trim()
+          || (Object.hasOwn(body, 'text') && typeof body.text !== 'string')
+          || (Object.hasOwn(body, 'dueAt') && body.dueAt !== null && (typeof body.dueAt !== 'number' || !Number.isFinite(new Date(body.dueAt).getTime())))
+          || (Object.hasOwn(body, 'every') && body.every !== null && !TASK_INTERVALS.includes(body.every))) return invalid();
+        ok = tasks.update(id, body);
+        break;
+      case 'focus':
+        if (id && !id.trim()) return invalid();
+        ok = tasks.focus(id);
+        break;
+      case 'done':
+      case 'undo':
+      case 'remove':
+        if (!id?.trim()) return invalid();
+        ok = tasks[action](id);
+        break;
+      case 'snooze':
+      case 'mute-today':
+      case 'touch':
+        ids = body.ids;
+        if (!Array.isArray(ids) || ids.some((value) => typeof value !== 'string' || !value.trim())) return invalid();
+        if (action === 'snooze') {
+          if (!Number.isInteger(body.minutes) || body.minutes < 1 || body.minutes > 1440) return invalid();
+          ok = tasks.snooze(ids, body.minutes);
+        } else {
+          ok = action === 'mute-today' ? tasks.muteToday(ids) : tasks.touch(ids);
+        }
+        break;
+      case 'prefs': {
+        const normalized = normalizeTaskPrefs(body);
+        if (Object.entries(body).some(([key, value]) => !Object.hasOwn(normalized, key) || normalized[key] !== value)) return invalid();
+        const { tasks: prefs } = writeConfig({ tasks: { ...readConfig().tasks, ...body } });
+        console.log('[tasks] prefs');
+        publish();
+        return json({ ok: true, prefs });
+      }
+    }
+    if (!ok) return json({ ok: false }, 404);
+    const prefixes = (id ? [id] : ids).map((value) => value.slice(0, 8));
+    console.log('[tasks] ' + [action, ...prefixes].join(' '));
+    publish();
+    return json({ ok: true, tasks: tasks.view(), ...(task && { task }) });
   }
 
+  // Pages we know (our own file:// pages, local previews, the DeepSeek Harness
+  // window) get CORS headers; any other web page is turned away. Then the token
+  // decides, for pages and programs alike. A preflight cannot carry the token;
+  // the request that follows must.
+  const knownOrigin = (origin) => origin === 'null' || LOCAL_ORIGIN.test(origin) || origin === DSH_ORIGIN;
+  function access(req) {
+    if (!LOCAL_HOST.test(req.headers.host ?? '')) return { ok: false, why: 'host' };
+    const origin = req.headers.origin;
+    if (origin && !knownOrigin(origin)) return { ok: false, origin, why: 'origin' };
+    if (req.method === 'OPTIONS') return origin ? { ok: true, origin } : { ok: false, why: 'preflight' };
+    const given = req.headers['x-bridge-token'];
+    if (sameSecret(given, token)) return { ok: true, origin };
+    const pathname = (req.url || '').split('?')[0];
+    if (sameSecret(given, pluginToken) && PLUGIN_PATHS.has(pathname)) return { ok: true, origin, plugin: true };
+    return { ok: false, origin, why: 'token' };
+  }
+
+  // A request that trips over bad input gets a 500; it never takes the bridge
+  // (and with it every status, alert and reminder) down.
+  const failed = (res, error) => {
+    console.error('request failed:', error && error.message);
+    if (!res.headersSent) res.writeHead(500);
+    if (!res.writableEnded) res.end();
+  };
   const server = http.createServer((req, res) => {
+    try {
+      route(req, res);
+    } catch (error) {
+      failed(res, error);
+    }
+  });
+
+  function route(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     const allowed = access(req);
     if (!allowed.ok) {
-      const key = allowed.origin ?? `host:${req.headers.host}`;
-      if (!rejectedOrigins.has(key)) {
-        rejectedOrigins.add(key);
+      // 每种来源和路径第一次立刻记，之后每分钟最多记一次累计次数；最多记 50 种，日志不会被刷满。
+      const key = allowed.why + ' ' + (allowed.origin ?? `host:${req.headers.host}`) + ' ' + (req.url || '').split('?')[0].slice(0, 40);
+      const seen = rejectedOrigins.get(key);
+      if (seen) {
+        seen.count += 1;
+        if (Date.now() - seen.at >= 60_000) {
+          seen.at = Date.now();
+          console.log('[security] rejected', key.slice(0, 120), '×' + seen.count);
+        }
+      } else if (rejectedOrigins.size < 50) {
+        rejectedOrigins.set(key, { at: Date.now(), count: 1 });
         console.log('[security] rejected', key.slice(0, 120));
       }
       res.writeHead(403).end();
@@ -341,6 +482,7 @@ export function startStateServer(port = STATE_PORT) {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(body));
     };
+    const fail = (error) => failed(res, error);
 
     if (url.pathname === '/quota') {
       if (req.method !== 'GET') return json({ error: 'GET only' }, 405);
@@ -359,14 +501,13 @@ export function startStateServer(port = STATE_PORT) {
         tools: detectTools().map((t) => (t.id === 'dsh' ? { ...t, live: Boolean(liveDsh()) } : t)),
         deepseek: { hasKey: deepseekKey, ...lastBalance() },
         at: Date.now(),
-      }));
+      })).catch(fail);
       return;
     }
 
     // 导出诊断信息：已经打码，不含对话内容
     if (url.pathname === '/diagnostics') {
       if (req.method !== 'GET') return json({ error: 'GET only' }, 405);
-      if (!allowed.trusted) return json({ error: 'forbidden' }, 403);
       hasKey().then((deepseekKey) => {
         const u = updateStatus();
         const text = buildDiagnostics({
@@ -380,18 +521,23 @@ export function startStateServer(port = STATE_PORT) {
         });
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end(text);
-      });
+      }).catch(fail);
       return;
     }
 
     // The app reads alerts itself, so a sound never waits on the notch page
     // (which macOS slows down while the notch is hidden or covered).
-    if (url.pathname === '/alerts') return json(alerts.latest());
+    if (url.pathname === '/alerts') {
+      alertsPolled = true;
+      return json(alerts.latest());
+    }
 
     if (url.pathname === '/state') {
       if (req.method !== 'GET') return json({ error: 'GET only' }, 405);
       const reply = () => {
         const open = pendingOpen && Date.now() - pendingOpen.at < PENDING_OPEN_TTL_MS ? pendingOpen.id : null;
+        // The plugin only needs these two: no sessions, tasks or settings.
+        if (allowed.plugin) return json({ rev: revision, pendingOpen: open, islandEnabled: notchPrefs(state).islandEnabled });
         json({
           rev: revision,
           sessions: snapshot,
@@ -405,6 +551,8 @@ export function startStateServer(port = STATE_PORT) {
           quotaShown: readConfig().quota,
           quotaOrder: readConfig().quotaOrder,
           theme: readConfig().theme,
+          tasks: tasks.view(),
+          taskPrefs: readConfig().tasks,
           at: Date.now(),
         });
       };
@@ -423,15 +571,37 @@ export function startStateServer(port = STATE_PORT) {
       return;
     }
 
+    // 输入框里写了时间，先告诉页面会几点提醒；只读，不记下任何东西。
+    if (url.pathname === '/tasks/parse') {
+      if (req.method !== 'GET') return json({ error: 'GET only' }, 405);
+      const { text, dueAt } = parseTaskText((param('text') || '').slice(0, 400));
+      return json({ text, dueAt });
+    }
+
     const writes = ['/open', '/opened', '/dismiss', '/dismiss-finished', '/pending', '/island', '/autopeek', '/peek-seconds', '/notch-prefs', '/alerts/prefs', '/demo', '/reset', '/dsh-live', '/hook', '/log',
       '/config', '/update/check', '/update/download', '/setup/deepseek', '/setup/provider',
-      '/deepseek/key', '/deepseek/recheck'];
+      '/deepseek/key', '/deepseek/recheck',
+      '/tasks/add', '/tasks/update', '/tasks/focus', '/tasks/done', '/tasks/undo', '/tasks/remove',
+      '/tasks/snooze', '/tasks/mute-today', '/tasks/touch', '/tasks/prefs'];
     if (!writes.includes(url.pathname)) return json({ error: 'not found' }, 404);
-    // A plain GET can be fired by an <img> on any page and carries no Origin, so
-    // only POST, or a GET from a page we recognised, may change anything.
-    if (req.method !== 'POST' && !allowed.trusted) return json({ error: 'POST only' }, 405);
 
     switch (url.pathname) {
+      case '/tasks/add':
+      case '/tasks/update':
+      case '/tasks/focus':
+      case '/tasks/done':
+      case '/tasks/undo':
+      case '/tasks/remove':
+      case '/tasks/snooze':
+      case '/tasks/mute-today':
+      case '/tasks/touch':
+      case '/tasks/prefs':
+        if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
+        writeTask(url.pathname.slice('/tasks/'.length), req, param, json).catch((error) => {
+          console.error('task write failed:', error.message);
+          json({ ok: false }, 500);
+        });
+        return;
       case '/open': {
         const id = param('id');
         if (!id) return json({ error: 'POST /open?id=<session>' }, 400);
@@ -446,9 +616,12 @@ export function startStateServer(port = STATE_PORT) {
       case '/dismiss': {
         const id = param('id');
         if (id) {
-          // 清掉一条「等你」：这条对话没有新动静之前，不再算等你
+          // 清掉一条「等你」：这条对话没有新动静之前，不再算等你。
+          // 页面带上它当时看到的状态（seen）：它清的是一条「完成」时，
+          // 这期间新出现的「等你」不能跟着被清掉。
           const session = snapshot.find((s) => s.id === id);
-          if (session && session.waitingRaw) {
+          const seen = param('seen');
+          if (session && session.waitingRaw && (!seen || seen === 'waiting')) {
             state = { ...state, ignoredWaiting: { ...state.ignoredWaiting, [id]: session.updatedAt ?? null } };
             writeState(state);
             console.log('[ui] waiting dismissed', (session.providerName || session.provider), id.slice(0, 8));
@@ -534,25 +707,24 @@ export function startStateServer(port = STATE_PORT) {
           });
           const config = writeConfig({ alerts: merged });
           return json({ ok: true, alerts: config.alerts });
-        });
+        }).catch(fail);
         return;
       }
       case '/dsh-live': {
         if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
         readJsonBody(req, 64 * 1024).then((body) => {
-          const ids = (list) => new Set((Array.isArray(list) ? list : []).map(String).filter((id) => /^[0-9a-f-]{36}$/.test(id)));
+          const ids = (list) => new Set((Array.isArray(list) ? list : []).filter((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id)));
           if (!body || typeof body !== 'object') return json({ error: 'JSON body' }, 400);
           const first = !dshLive;
           dshLive = { at: Date.now(), running: ids(body.running), pending: ids(body.pending) };
           if (first) console.log('[dsh] plugin reporting live status');
           try { refresh(); } catch (error) { console.error('refresh failed:', error.message); }
           return json({ ok: true });
-        });
+        }).catch(fail);
         return;
       }
       case '/hook': {
         if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
-        if (req.headers['x-bridge-token'] !== token && !allowed.trusted) return json({ error: 'forbidden' }, 403);
         const provider = param('provider');
         if (!['cursor', 'grok'].includes(provider)) return json({ error: 'provider: cursor | grok' }, 400);
         readJsonBody(req, 64 * 1024).then((body) => {
@@ -560,7 +732,7 @@ export function startStateServer(port = STATE_PORT) {
           const ok = provider === 'cursor' ? recordCursorHook(body) : recordGrokHook(body);
           if (ok) try { refresh(); } catch (error) { console.error('refresh failed:', error.message); }
           return json({ ok });
-        });
+        }).catch(fail);
         return;
       }
       case '/reset': {
@@ -660,7 +832,7 @@ export function startStateServer(port = STATE_PORT) {
       case '/deepseek/key': {
         if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
         if (param('clear') === '1') {
-          deleteKey().then(() => { publish(); json({ ok: true, hasKey: false }); });
+          deleteKey().then(() => { publish(); json({ ok: true, hasKey: false }); }).catch(fail);
           return;
         }
         readJsonBody(req).then(async (body) => {
@@ -671,19 +843,21 @@ export function startStateServer(port = STATE_PORT) {
           const reading = await refreshBalanceNow();
           publish();
           return json({ ok: true, hasKey: true, state: reading.state });
-        });
+        }).catch(fail);
         return;
       }
       case '/deepseek/recheck':
-        refreshBalanceNow().then((reading) => { publish(); json({ ok: true, state: reading.state }); });
+        refreshBalanceNow().then((reading) => { publish(); json({ ok: true, state: reading.state }); }).catch(fail);
         return;
     }
-  });
+  }
 
   server.on('error', (error) => {
     // Port already taken by another copy of the watcher: keep watching anyway.
     console.error('state server failed:', error.message);
   });
+  // Only now that this bridge holds the port does the token go out.
+  server.on('listening', () => writeSecret(TOKEN_FILE, token));
   server.listen(port, '127.0.0.1');
   return server;
 }

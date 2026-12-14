@@ -42,7 +42,7 @@ test('关掉通知里的标题后只写概括', () => {
   a.observe([s('a', 'waiting')]);
   const [e] = a.latest().events;
   assert.equal(e.title, 'Codex 有 1 个任务在等你');
-  assert.equal(e.body, '打开 Fire Ring 查看');
+  assert.equal(e.body, '点一下回到对话');
 });
 
 test('一直没处理时按间隔再次提醒，最多 3 次', () => {
@@ -171,4 +171,22 @@ test('每条提醒写一行日志：只有种类、编号和发了什么，没�
   const [e] = a.latest().events;
   assert.equal(e.sound, 'fr-arp');
   assert.equal(e.volume, 40);
+});
+
+test('额度和余额通知不指向对话：关掉标题后也不写「回到对话」', () => {
+  const codex = { state: 'ok', windows: [{ kind: 'five_hour', leftPercent: 50, resetsAt: 2_000_000, reset: false }] };
+  const deepseek = { balances: [{ currency: 'CNY', total: 30 }] };
+  const { a, tick } = setup({ codexLow: 20, dsLow: { on: true, amount: 10 }, notify: { title: false } }, { codex, deepseek });
+  a.observe([]);
+  codex.windows[0].leftPercent = 15;
+  deepseek.balances[0].total = 8.5;
+  tick(61_000); a.observe([]);
+  const { events } = a.latest();
+  assert.deepEqual(kinds(a), ['quota', 'quota']);
+  for (const e of events) {
+    assert.equal(e.session, null);
+    assert.doesNotMatch(e.body, /对话/);
+  }
+  assert.match(events[0].body, /重置/);
+  assert.match(events[1].body, /记得充值/);
 });

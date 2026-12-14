@@ -142,7 +142,7 @@
   h2 { margin: 22px 0 8px; font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: .06em; color: var(--ink-3); }
 
   .card { background: var(--card); border-radius: 14px; box-shadow: var(--card-shadow); }
-  .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 14px; }
+  .row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 14px; transition: opacity 240ms var(--liquid); }
   .row + .row { border-top: 1px solid var(--line); }
   .row .text { flex: 1; min-width: 0; }
   .row .title { font-size: 14px; line-height: 20px; font-weight: 500; }
@@ -198,12 +198,12 @@
   .seg button[aria-checked="true"] { color: var(--on-accent); }
 
   .field { display: flex; gap: 6px; margin-top: 10px; }
-  input[type=text], input[type=password] {
+  input[type=text], input[type=password], input[type=time] {
     flex: 1; min-width: 0; height: 32px; padding: 0 11px; border: 0; border-radius: 10px; outline: none;
     background: var(--field-bg); box-shadow: inset 0 0 0 1px rgba(var(--tint),.10); color: var(--ink);
     font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; -webkit-user-select: text; user-select: text;
   }
-  input[type=text]:focus, input[type=password]:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  input[type=text]:focus, input[type=password]:focus, input[type=time]:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
   .steps { margin: 10px 0 2px; padding-left: 20px; color: var(--ink-2); font-size: 12px; line-height: 19px; }
   .steps li { margin: 3px 0; padding-left: 2px; }
   .steps li::marker { color: var(--ember); font-weight: 600; }
@@ -240,7 +240,6 @@
   .seg.compact i { height: 24px; }
   .seg.compact button { font-size: 12px; }
   .row:has(> .seg) { flex-direction: column; align-items: stretch; gap: 10px; }
-  .row { transition: opacity 240ms var(--liquid); }
   .row.dim { opacity: .42; pointer-events: none; }
   .note2 { margin: 8px 2px 0; font-size: 11px; line-height: 16px; color: var(--ink-3); }
 
@@ -295,6 +294,8 @@
   .chip[aria-pressed="true"].done { background: rgba(var(--done-rgb),.14); color: var(--copper); }
   .chip[aria-pressed="true"] i { opacity: 1; }
   .money { display: flex; align-items: center; gap: 6px; }
+  .hours { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+  .hours input { width: 84px; font-family: inherit; font-size: 13px; }
   .money input { width: 70px; flex: 0 0 auto; text-align: right; font-family: inherit; font-size: 13px; }
 
   @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; animation: none !important; } }
@@ -318,6 +319,7 @@
     <button class="navItem" data-pane="connect"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5"/></svg>连接</button>
     <button class="navItem" data-pane="notch"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8.5 4v1.5a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2V4"/></svg>刘海</button>
     <button class="navItem" data-pane="alerts"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/></svg>提醒</button>
+    <button class="navItem" data-pane="tasks"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="7" r="1.6"/><circle cx="5" cy="17" r="1.6"/><path d="M10 7h10M10 17h10"/></svg>手上的事</button>
     <button class="navItem" data-pane="network"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>网络</button>
     <button class="navItem" data-pane="general"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>通用</button>
     <button class="navItem" data-pane="update"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>更新<span class="dot" id="updateDot" hidden></span></button>
@@ -340,13 +342,13 @@
     <!-- 刘海 -->
     <section class="pane" id="pane-notch">
       <h1>刘海</h1>
-      <p class="lede">刘海是 Fire Ring 最主要的提醒。这里决定它显示在哪、显示什么、什么时候弹出。</p>
+      <p class="lede">刘海什么时候出现、什么时候自动弹出。</p>
       <div class="card tryCard">
         <div class="title">试一下</div>
-        <div class="sub">效果出现在屏幕顶部的刘海上</div>
+        <div class="sub">刘海、通知、提示音按现在的设置来一遍</div>
         <div class="tryBtns">
-          <button class="tryBtn wait" data-try="wait"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="currentColor"/></svg>等你确认</button>
-          <button class="tryBtn done" data-try="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>任务完成</button>
+          <button class="tryBtn wait" data-try="wait"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="currentColor"/></svg>等你</button>
+          <button class="tryBtn done" data-try="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>完成</button>
         </div>
         <div class="tryLog" id="notchLog"></div>
       </div>
@@ -382,19 +384,18 @@
           </div>
         </div>
       </div>
-      <p class="note2">「刘海提示」「完成时自动弹出」「弹出停留」这几个常用开关，菜单栏面板里也能直接改。</p>
-    </section>
+          </section>
 
     <!-- 提醒 -->
     <section class="pane" id="pane-alerts">
       <h1>提醒</h1>
-      <p class="lede">刘海之外再加一层：提示音和系统通知。没盯着屏幕顶部、开着全屏 App，或人不在电脑前时也不会错过。</p>
+      <p class="lede">没看刘海、开着全屏或人不在时，用提示音和系统通知提醒你。</p>
       <div class="card tryCard">
         <div class="title">试一下</div>
-        <div class="sub">刘海、通知、声音按现在的设置一起来一遍</div>
+        <div class="sub">刘海、通知、提示音按现在的设置来一遍</div>
         <div class="tryBtns">
-          <button class="tryBtn wait" data-try="wait"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="currentColor"/></svg>等你确认</button>
-          <button class="tryBtn done" data-try="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>任务完成</button>
+          <button class="tryBtn wait" data-try="wait"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="currentColor"/></svg>等你</button>
+          <button class="tryBtn done" data-try="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>完成</button>
         </div>
         <div class="tryLog" id="alertLog"></div>
       </div>
@@ -429,7 +430,7 @@
         </div>
       </div>
 
-      <h2>勿扰</h2>
+      <h2>再次提醒与暂停</h2>
       <div class="card">
         <div class="row">
           <div class="text"><div class="title">一直没处理时再次提醒</div><div class="sub">任务一直在等你，隔一段时间再响一次，最多 3 次</div></div>
@@ -445,7 +446,7 @@
 
       <h2>按工具</h2>
       <div class="card" id="perTool"></div>
-      <p class="note2">点亮的才会响铃和发通知。刘海和菜单栏不受影响，照常显示。</p>
+      <p class="note2">点亮的才会响提示音、发通知。刘海和菜单栏照常显示。</p>
 
       <h2>额度提醒</h2>
       <div class="card">
@@ -459,6 +460,48 @@
           <div class="text"><div class="title" id="l-dsLow">DeepSeek 余额</div><div class="sub">余额低于这个金额时提醒一次</div></div>
           <div class="money"><span style="color:var(--ink-2)">¥</span><input type="text" id="dsLow" inputmode="decimal" aria-label="DeepSeek 余额提醒金额"></div>
           <button class="switch" data-key="dsLowOn" role="switch" aria-labelledby="l-dsLow"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 手上的事 -->
+    <section class="pane" id="pane-tasks">
+      <h1>手上的事</h1>
+      <p class="lede">随手记下手上的几件事。同一时间只有一件「正在做」，放下的事按你定的节奏提醒，相差 3 分钟以内的可能提前合并为一次。</p>
+      <div class="card">
+        <div class="row">
+          <div class="text"><div class="title" id="l-tasksOn">显示手上的事</div><div class="sub">关掉后菜单栏和刘海里都不显示，也不提醒。记下的事会留着</div></div>
+          <button class="switch" data-key="tasksOn" role="switch" aria-labelledby="l-tasksOn"></button>
+        </div>
+      </div>
+
+      <h2>随手记</h2>
+      <div class="card">
+        <div class="row">
+          <div class="text"><div class="title" id="capLabel">记一件事的快捷键</div><div class="sub" id="cap-sub"></div></div>
+          <button class="btn small ghost" id="capClear" hidden>清除</button>
+          <button class="btn small" id="capRecord"></button>
+          <button class="switch" id="capEnabled" role="switch" aria-checked="false" aria-labelledby="capLabel"></button>
+        </div>
+      </div>
+      <p class="note2">在哪个软件里按都行，刘海下面出一行输入框，写完回车就收起。写上「3点」「半小时后」「明早」会自动变成到点提醒。也可以直接写在菜单栏面板的「记一件事」里，或右键菜单栏图标选「记一件事」。</p>
+
+      <h2>提醒</h2>
+      <div class="card" data-needs="tasks">
+        <div class="row">
+          <div class="text"><div class="title">放着没做的事，隔多久催你一次</div><div class="sub">正在做的那件不催，连着 3 次没理就先停。单件可以在面板里点「⋯」另设</div></div>
+          <div class="seg n4 compact" data-seg="taskEvery" role="radiogroup" aria-label="提醒间隔"><i></i>
+            <button data-value="15" role="radio">15 分钟</button><button data-value="30" role="radio">30 分钟</button><button data-value="60" role="radio">1 小时</button><button data-value="0" role="radio">不催</button>
+          </div>
+        </div>
+        <div class="row">
+          <div class="text"><div class="title">只在这段时间催</div><div class="sub">定了时间的事到点照样提醒</div></div>
+          <div class="hours"><input type="time" id="taskFrom" aria-label="从"><span>到</span><input type="time" id="taskTo" aria-label="到"></div>
+        </div>
+        <div id="taskSoundRow"></div>
+        <div class="row" style="border-top:1px solid var(--line)">
+          <div class="text"><div class="title" id="l-taskNotify">同时发系统通知</div><div class="sub">刘海关着时总会发通知</div></div>
+          <button class="switch" data-key="taskNotify" role="switch" aria-labelledby="l-taskNotify"></button>
         </div>
       </div>
     </section>
@@ -490,7 +533,7 @@
     <!-- 通用 -->
     <section class="pane" id="pane-general">
       <h1>通用</h1>
-      <p class="lede">外观、菜单栏额度和开机启动。</p>
+      <p class="lede">外观、额度显示、快捷键和登录时打开。</p>
       <h2>外观</h2>
       <div class="card" style="padding:14px">
         <div class="seg" id="themeSeg" role="radiogroup" aria-label="外观">
@@ -510,7 +553,7 @@
           <button class="switch" id="hkEnabled" role="switch" aria-checked="false" aria-labelledby="hkLabel"></button>
         </div>
       </div>
-      <div class="sub" style="margin:6px 4px 0;color:var(--ink-3);font-size:12px">点「设置」后按下想用的组合键（要带 ⌘、⌥ 或 ⌃），按 Esc 取消。打开开关后在任何软件里都能用，同时会占用其他软件里相同的快捷键。</div>
+      <div class="sub" style="margin:6px 4px 0;color:var(--ink-3);font-size:12px">点「录制」后按下想用的组合键（要带 ⌘、⌥ 或 ⌃），按 Esc 取消。打开开关后在任何软件里都能用，同时会占用其他软件里相同的快捷键。</div>
       <h2>菜单栏显示额度</h2>
       <div class="card" id="quotaSwitches"></div>
       <h2>启动与日志</h2>
@@ -531,18 +574,18 @@
           <button class="btn small" id="feedback">去反馈</button>
         </div>
         <div class="row">
-          <div class="text"><div class="title">导出诊断信息</div><div class="sub" id="diagSub">版本、设置和最近的运行记录，存到「下载」文件夹。不含对话内容、API Key 和令牌</div></div>
+          <div class="text"><div class="title">导出诊断信息</div><div class="sub" id="diagSub">版本、设置和最近的运行记录，存到「下载」文件夹。不含对话内容和密钥</div></div>
           <button class="btn small" id="exportDiag">导出</button>
         </div>
       </div>
       <h2>重置与退出</h2>
       <div class="card">
         <div class="row">
-          <div class="text"><div class="title">重置设置</div><div class="sub" id="resetSub">外观、刘海、提醒和菜单栏额度恢复默认。已连接的工具、网络线路和 DeepSeek Key 不变</div></div>
+          <div class="text"><div class="title">重置设置</div><div class="sub" id="resetSub">外观、刘海、提醒、手上的事和菜单栏额度恢复默认。已连接的工具、网络线路、DeepSeek Key 和记下的事不变</div></div>
           <div class="actions" id="resetBtns"><button class="btn small danger" data-reset="ask">重置</button></div>
         </div>
         <div class="row">
-          <div class="text"><div class="title">退出 Fire Ring</div><div class="sub">刘海和菜单栏图标都会关闭，再次打开 App 即可恢复</div></div>
+          <div class="text"><div class="title">退出 Fire Ring</div></div>
           <button class="btn small danger" id="quit">退出</button>
         </div>
       </div>
@@ -551,7 +594,7 @@
     <!-- 更新 -->
     <section class="pane" id="pane-update">
       <h1>更新</h1>
-      <p class="lede">新版本发布在 GitHub 上。下载后会先校验文件，再替换并重启 App。</p>
+      <p class="lede">新版本从 GitHub 下载，校验通过后替换并重启。</p>
       <div class="card" style="padding:16px 16px 14px">
         <div class="version"><b id="curVersion">—</b><span class="pill off" id="updPill">—</span></div>
         <div class="status" id="updStatus">—</div>
@@ -619,7 +662,7 @@
     document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.id === 'pane-' + next));
     if (next === 'network') requestAnimationFrame(moveProxyThumb);
     if (next === 'general') requestAnimationFrame(() => applyTheme(theme));
-    if (next === 'notch' || next === 'alerts') requestAnimationFrame(layoutSegs);
+    if (next === 'notch' || next === 'alerts' || next === 'tasks') requestAnimationFrame(layoutSegs);
     if (next === 'alerts') send({ kind: 'notifyStatus' });
   }
   document.querySelectorAll('.navItem').forEach((b) => b.addEventListener('click', () => show(b.dataset.pane)));
@@ -641,18 +684,18 @@
   const READS = {
     claude: '显示 Claude Code（桌面版和命令行）的任务',
     codex: '显示 Codex 的任务和额度',
-    dsh: '显示 DeepSeek Harness 的任务，并装上插件：能提示等你回答的问题，点击直接打开对话',
-    antigravity: '读取 Antigravity 本机对话数据库，显示在跑、等你和完成状态',
-    cursor: '通过 Cursor 生命周期钩子与本机记录实时同步任务状态；断开后自动还原 hooks.json',
-    grok: '同时读取 Grok 命令行与桌面版的任务状态，并挂接本机钩子；断开后自动清理',
+    dsh: '显示 DeepSeek Harness 的任务和等你回答的问题，点一下回到对话',
+    antigravity: '显示 Antigravity 的任务和用量',
+    cursor: '显示 Cursor 的任务；断开时还原 Cursor 的设置',
+    grok: '显示 Grok（桌面版和命令行）的任务和额度；断开时删掉添加的设置',
   };
   const MISSING = {
-    claude: '本机没有找到 Claude Code 的记录，用过一次后就能连接',
-    codex: '本机没有找到 Codex 的记录（~/.codex），用过一次后就能连接',
-    dsh: '本机没有找到 DeepSeek Harness',
-    antigravity: '本机没有找到 Antigravity（~/.gemini/antigravity）',
-    cursor: '本机没有找到 Cursor（~/.cursor）',
-    grok: '本机没有找到 Grok（~/.grok 或桌面版）',
+    claude: '这台 Mac 上还没有 Claude Code 的使用记录，用过一次后就能连接',
+    codex: '这台 Mac 上还没有 Codex 的使用记录，用过一次后就能连接',
+    dsh: '这台 Mac 上没找到 DeepSeek Harness',
+    antigravity: '这台 Mac 上没找到 Antigravity',
+    cursor: '这台 Mac 上没找到 Cursor',
+    grok: '这台 Mac 上没找到 Grok',
   };
   function toolRow(t) {
     const [cls, letter] = GLYPH[t.id] || ['codex', '?'];
@@ -660,9 +703,9 @@
     let right;
     if (t.connected) {
       sub = READS[t.id];
-      if (t.id === 'dsh' && t.plugin === 'broken') sub = '插件链接损坏了，点「重新连接」即可';
+      if (t.id === 'dsh' && t.plugin === 'broken') sub = '插件出了问题，点「重新连接」修好';
       if (t.id === 'dsh' && t.plugin === 'off') sub = '插件不见了，点「重新连接」装回去';
-      if (t.id === 'dsh' && t.plugin === 'on' && t.live === false) sub = '重启一次 DeepSeek Harness，在跑和完成会显示得更及时（它没在运行时可以忽略）';
+      if (t.id === 'dsh' && t.plugin === 'on' && t.live === false) sub = '重启一次 DeepSeek Harness，状态会更新得更及时（没开着它就不用管）';
       const repair = t.id === 'dsh' && (t.plugin === 'broken' || t.plugin === 'off');
       right = pill('ok', '已连接') + ' ' + (repair
         ? '<button class="btn small primary" data-provider="' + t.id + '" data-on="1">重新连接</button>'
@@ -675,12 +718,12 @@
       right = pill('off', '未连接');
     } else {
       sub = {
-        claude: '本机已安装。连接后显示它的任务',
-        codex: '本机已安装。连接后显示它的任务和额度',
-        dsh: '本机已安装。连接后显示它的任务，并装上一个小插件；需要重启 DeepSeek Harness 生效',
-        antigravity: '本机已安装。连接后读取它的本机对话记录，不改动任何配置',
-        cursor: '本机已安装。连接后会向 ~/.cursor/hooks.json 追加事件钩子（保留原有钩子，断开时还原）',
-        grok: '本机已安装。连接后读取 Grok 命令行与桌面版状态，并添加独立钩子文件（断开时移除）',
+        claude: '已安装。连接后显示它的任务',
+        codex: '已安装。连接后显示它的任务和额度',
+        dsh: '已安装。连接时会装一个小插件，重启 DeepSeek Harness 后生效',
+        antigravity: '已安装。连接后显示它的任务和用量，不改动它的设置',
+        cursor: '已安装。连接时会在 Cursor 的设置里加几行（原有设置保留，断开时还原）',
+        grok: '已安装。连接时会给 Grok 加一个设置文件（断开时删掉）',
       }[t.id];
       right = pill('off', '未连接') + ' <button class="btn small primary" data-provider="' + t.id + '" data-on="1">连接</button>';
     }
@@ -871,12 +914,12 @@
 
   // Which tools' limits the menu-bar panel shows. Only connected tools can be shown.
   const QUOTA_ROWS = [
-    ['claude', 'Claude Code', '桌面版不提供实时百分比，打开后只在额度用完时提醒几点重置'],
+    ['claude', 'Claude Code', '桌面版只在额度用完时提示几点重置'],
     ['codex', 'Codex', '5 小时和每周的剩余额度，以及重置时间'],
     ['dsh', 'DeepSeek', '账户余额，每 10 分钟查一次（需要先在「连接」里填 API Key）'],
-    ['antigravity', 'Antigravity', '本机近 5 小时与今日回复用量（支持本地额度快照）'],
-    ['cursor', 'Cursor', '套餐类型与近期活跃会话统计（支持本地额度快照）'],
-    ['grok', 'Grok', 'SuperGrok 计费周期剩余额度与命令行本地用量'],
+    ['antigravity', 'Antigravity', '近 5 小时和今天的用量'],
+    ['cursor', 'Cursor', '当前套餐和近期会话数'],
+    ['grok', 'Grok', 'SuperGrok 本期剩余额度和本机用量'],
   ];
   function renderQuotaSwitches() {
     const shown = info.config.quota || {};
@@ -911,33 +954,45 @@
       : state.error ? esc('没能设置：' + state.error) : '开机后 Fire Ring 自己出现在菜单栏';
   }
   renderLogin(native);
-  // The Settings shortcut: recorded natively (so ⌘ combinations reach it), shown here.
+  // Global shortcuts: recorded natively (so ⌘ combinations reach them), shown here.
+  // prefs 打开设置（通用页），capture 记一件事（手上的事页）。
   let hkState = native.hotKeys || {};
-  let hkError = '';
-  let hkRecording = false;
+  let hkError = { prefs: '', capture: '' };
+  let hkRecording = null;   // 正在录哪一个
+  const HK = {
+    prefs: { record: 'hkRecord', clear: 'hkClear', enabled: 'hkEnabled', sub: 'hk-sub', label: () => hkState.prefs, on: () => hkState.enabled,
+      what: '打开设置', unset: '还没设置快捷键' },
+    capture: { record: 'capRecord', clear: 'capClear', enabled: 'capEnabled', sub: 'cap-sub', label: () => hkState.capture, on: () => hkState.captureEnabled,
+      what: '记一件事', unset: '还没设置。点「录制」，按下想用的组合键（要带 ⌘、⌥ 或 ⌃）' },
+  };
   function renderHotKeys() {
-    const label = hkState.prefs;
-    $('hkRecord').textContent = hkRecording ? '请按下组合键…' : (label || '设置');
-    $('hkRecord').classList.toggle('primary', hkRecording);
-    $('hkClear').hidden = !label || hkRecording;
-    $('hkEnabled').setAttribute('aria-checked', String(Boolean(hkState.enabled)));
-    $('hkEnabled').disabled = !label;
-    $('hk-sub').textContent = hkError ? hkError
-      : !label ? '还没设置快捷键'
-      : hkState.enabled ? '已开启，在任何软件里按 ' + label + ' 都能打开' : '已关闭，' + label + ' 暂时不起作用';
+    for (const [slot, h] of Object.entries(HK)) {
+      const label = h.label();
+      const recording = hkRecording === slot;
+      $(h.record).textContent = recording ? '请按下组合键…' : (label || '录制');
+      $(h.record).classList.toggle('primary', recording);
+      $(h.clear).hidden = !label || recording;
+      $(h.enabled).setAttribute('aria-checked', String(Boolean(h.on())));
+      $(h.enabled).disabled = !label;
+      $(h.sub).textContent = hkError[slot] ? hkError[slot]
+        : !label ? h.unset
+        : h.on() ? '已开启，在任何软件里按 ' + label + ' 都能' + h.what : '已关闭，' + label + ' 暂时不起作用';
+    }
   }
   renderHotKeys();
-  $('hkRecord').addEventListener('click', () => {
-    hkError = '';
-    hkRecording = !hkRecording;
-    send({ kind: hkRecording ? 'hotKeyRecord' : 'hotKeyCancel' });
-    renderHotKeys();
-  });
-  $('hkClear').addEventListener('click', () => send({ kind: 'hotKeyClear' }));
-  $('hkEnabled').addEventListener('click', () => {
-    if ($('hkEnabled').disabled) return;
-    send({ kind: 'hotKeyEnabled', on: $('hkEnabled').getAttribute('aria-checked') !== 'true' });
-  });
+  for (const [slot, h] of Object.entries(HK)) {
+    $(h.record).addEventListener('click', () => {
+      hkError[slot] = '';
+      hkRecording = hkRecording === slot ? null : slot;
+      send(hkRecording ? { kind: 'hotKeyRecord', slot } : { kind: 'hotKeyCancel' });
+      renderHotKeys();
+    });
+    $(h.clear).addEventListener('click', () => send({ kind: 'hotKeyClear', slot }));
+    $(h.enabled).addEventListener('click', () => {
+      if ($(h.enabled).disabled) return;
+      send({ kind: 'hotKeyEnabled', slot, on: $(h.enabled).getAttribute('aria-checked') !== 'true' });
+    });
+  }
   $('loginItem').addEventListener('click', () => send({ kind: 'loginItem', on: $('loginItem').getAttribute('aria-checked') !== 'true' }));
   document.addEventListener('click', (e) => { if (e.target.id === 'openLoginSettings') send({ kind: 'openLoginItemSettings' }); });
   $('revealLogs').addEventListener('click', () => send({ kind: 'revealLogs' }));
@@ -945,7 +1000,13 @@
 
   window.__native = (msg) => {
     if ('loginItem' in msg) renderLogin(msg);
-    if ('hotKeys' in msg) { hkState = msg.hotKeys || {}; hkError = msg.hotKeyError || ''; hkRecording = false; renderHotKeys(); }
+    if ('hotKeys' in msg) {
+      hkState = msg.hotKeys || {};
+      const slot = msg.hotKeySlot || hkRecording;
+      if (slot) hkError[slot] = msg.hotKeyError || '';
+      hkRecording = null;
+      renderHotKeys();
+    }
     if ('notify' in msg) onPermission(msg.notify, msg.notifyError);
     if ('diagName' in msg || 'diagError' in msg) onDiagnostics(msg);
     if (msg.installError) $('updErr').textContent = msg.installError;
@@ -963,7 +1024,7 @@
     $('navVersion').textContent = 'v' + info.version;
     const latest = u.latest && u.latest.version;
     const PHASE = {
-      unconfigured: ['off', '未配置', '这个版本没有设置发布仓库，无法检查更新'],
+      unconfigured: ['off', '未配置', '这个版本没有设置更新地址，无法检查更新'],
       offline: ['off', '已断网', '断网模式下不检查更新，可在「网络」里恢复联网'],
       idle: ['off', '等待检查', '启动一分钟后会自动检查'],
       checking: ['off', '检查中', '正在检查…'],
@@ -994,7 +1055,7 @@
     }
     if (u.phase === 'available' && (!u.latest.zip || !u.latest.sha256Url)) {
       action.disabled = true;
-      $('updErr').textContent = '这个版本没有适合本机芯片（' + u.arch + '）的安装文件，请到发布页手动下载';
+      $('updErr').textContent = '这个版本没有适合' + (u.arch === 'x86_64' ? ' Intel 芯片' : ' Apple 芯片') + '的安装包，请到发布页手动下载';
     }
     $('updNotes').hidden = !(latest && u.latest.notes && u.phase !== 'latest');
     $('updNotes').textContent = latest ? 'v' + latest + ' 更新内容\n\n' + (u.latest.notes || '') : '';
@@ -1054,6 +1115,18 @@
     renderAlerts();
   };
   const saveNotch = (query) => post('/notch-prefs?' + query).catch(() => {});
+  // 手上的事的设置存在 config.json 的 tasks 里。
+  let taskPrefs = null;
+  const saveTasks = async (patch) => {
+    try {
+      const r = await api('/tasks/prefs', { method: 'POST', body: JSON.stringify(patch) });
+      const body = await r.json();
+      if (r.ok && body.prefs) taskPrefs = body.prefs;
+    } catch { /* 下一次刷新会画回真实的值 */ }
+    renderNotchAndAlerts();
+  };
+  const minutesText = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  const textMinutes = (v) => { const [h, m] = String(v).split(':').map(Number); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null; };
 
   // 分段选择和开关：每一项从哪里读、改了存到哪里
   const SEG = {
@@ -1061,6 +1134,7 @@
     stay: [() => String(notch.peekSeconds), (v) => { notch.peekSeconds = Number(v); post('/peek-seconds?value=' + v).catch(() => {}); }],
     remind: [() => String(alerts.remind), (v) => { alerts.remind = Number(v); saveAlerts({ remind: Number(v) }); }],
     codexLow: [() => String(alerts.codexLow), (v) => { alerts.codexLow = Number(v); saveAlerts({ codexLow: Number(v) }); }],
+    taskEvery: [() => String(taskPrefs.every), (v) => { taskPrefs.every = Number(v); saveTasks({ every: Number(v) }); }],
   };
   const SWITCH = {
     island: [() => notch.islandEnabled, (v) => { notch.islandEnabled = v; post('/island?enabled=' + (v ? 1 : 0)).catch(() => {}); }],
@@ -1070,11 +1144,14 @@
     notifyDone: [() => alerts.notify.done, (v) => { alerts.notify.done = v; saveAlerts({ notify: { done: v } }); }],
     notifyTitle: [() => alerts.notify.title, (v) => { alerts.notify.title = v; saveAlerts({ notify: { title: v } }); }],
     dsLowOn: [() => alerts.dsLow.on, (v) => { alerts.dsLow.on = v; saveAlerts({ dsLow: { on: v } }); }],
+    tasksOn: [() => taskPrefs.on, (v) => { taskPrefs.on = v; saveTasks({ on: v }); }],
+    taskNotify: [() => taskPrefs.notify, (v) => { taskPrefs.notify = v; saveTasks({ notify: v }); }],
   };
+  const ready = () => Boolean(notch && alerts && taskPrefs);
 
   function moveSeg(seg) {
     const bind = SEG[seg.dataset.seg];
-    if (!bind || !notch || !alerts) return;
+    if (!bind || !ready()) return;
     const b = seg.querySelector('button[data-value="' + bind[0]() + '"]');
     seg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
     if (!b || !b.offsetWidth) return;
@@ -1085,14 +1162,14 @@
   const layoutSegs = () => document.querySelectorAll('[data-seg]').forEach(moveSeg);
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-seg] button[data-value]');
-    if (!b || !notch || !alerts) return;
+    if (!b || !ready()) return;
     const seg = b.closest('[data-seg]');
     SEG[seg.dataset.seg][1](b.dataset.value);
     moveSeg(seg);
   });
   document.addEventListener('click', (e) => {
     const s = e.target.closest('.switch[data-key]');
-    if (!s || !notch || !alerts) return;
+    if (!s || !ready()) return;
     SWITCH[s.dataset.key][1](!SWITCH[s.dataset.key][0]());
     renderNotchAndAlerts();
   });
@@ -1100,6 +1177,9 @@
   function renderSwitches() {
     document.querySelectorAll('.switch[data-key]').forEach((s) => s.setAttribute('aria-checked', String(Boolean(SWITCH[s.dataset.key][0]()))));
     document.querySelectorAll('[data-needs="island"]').forEach((r) => r.classList.toggle('dim', !notch.islandEnabled));
+    document.querySelectorAll('[data-needs="tasks"]').forEach((r) => r.classList.toggle('dim', !taskPrefs.on));
+    if (document.activeElement !== $('taskFrom')) $('taskFrom').value = minutesText(taskPrefs.from);
+    if (document.activeElement !== $('taskTo')) $('taskTo').value = minutesText(taskPrefs.to);
     $('dsLow').disabled = !alerts.dsLow.on;
     $('dsLow').style.opacity = alerts.dsLow.on ? 1 : .4;
   }
@@ -1127,18 +1207,23 @@
   const CHECK_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
   let openPick = null;
   let soundsDrawn = '';
+  // 「等你」「完成」在提醒页，「手上的事」的提示音在它自己的页面，用同一套选择器。
+  const soundOf = (which) => (which === 'task' ? taskPrefs.sound : alerts.sounds[which]);
   function renderSounds() {
-    const key = JSON.stringify([alerts.sounds, openPick]);
+    const key = JSON.stringify([alerts.sounds, taskPrefs && taskPrefs.sound, openPick]);
     if (key === soundsDrawn) return;
     soundsDrawn = key;
-    const rows = [['wait', '等你'], ['done', '完成']];
-    $('soundRows').innerHTML = rows.map(([which, label]) => {
-      const id = alerts.sounds[which];
+    $('soundRows').innerHTML = soundRowsHtml([['wait', '等你'], ['done', '完成']]);
+    if (taskPrefs) $('taskSoundRow').innerHTML = soundRowsHtml([['task', '提示音']]);
+  }
+  function soundRowsHtml(rows) {
+    return rows.map(([which, label]) => {
+      const id = soundOf(which);
       const open = openPick === which;
       const picker = !open ? '' : '<div class="sndPick"><div class="grid">' + SOUNDS.map((s) =>
         '<button class="tile' + (s.id === id ? ' on' : '') + '" data-pick="' + which + '" data-id="' + s.id + '"><span class="pl">' + (s.id === id ? CHECK_ICON : PLAY_ICON) +
         '</span><span><div class="nm">' + esc(s.name) + '</div><div class="ds">' + esc(s.desc) + '</div></span></button>').join('') + '</div>' +
-        '<div class="pickFoot"><span>点一下就能试听，同时选中</span><button class="btn small ghost" data-pick="' + which + '" data-id="none">不要声音</button></div></div>';
+        '<div class="pickFoot"><span>点一下试听并选中</span><button class="btn small ghost" data-pick="' + which + '" data-id="none">不响</button></div></div>';
       return '<div class="row"' + (which === 'done' ? ' style="border-top:1px solid var(--line)"' : '') + '><div class="text"><div class="title">' + label + '</div>' +
         '<div class="sub"><span class="sndName">' + esc(soundName(id)) + '</span> · ' + esc(soundDesc(id)) + '</div></div>' +
         (id !== 'none' ? '<button class="btn small iconBtn" data-audition="' + which + '" aria-label="试听">' + PLAY_ICON + '</button>' : '') +
@@ -1150,15 +1235,17 @@
     const t = e.target.closest('[data-toggle-pick]');
     if (t) { openPick = openPick === t.dataset.togglePick ? null : t.dataset.togglePick; renderSounds(); return; }
     const a = e.target.closest('[data-audition]');
-    if (a) { playSound(alerts.sounds[a.dataset.audition]); return; }
+    if (a) { playSound(soundOf(a.dataset.audition)); return; }
     const p = e.target.closest('[data-pick]');
     if (p) {
-      alerts.sounds[p.dataset.pick] = p.dataset.id;
+      if (p.dataset.pick === 'task') taskPrefs.sound = p.dataset.id;
+      else alerts.sounds[p.dataset.pick] = p.dataset.id;
       playSound(p.dataset.id);
       renderSounds();
       const again = document.querySelector('.tile[data-id="' + p.dataset.id + '"]');
       if (again) { again.classList.add('ping'); setTimeout(() => again.classList.remove('ping'), 700); }
-      saveAlerts({ sounds: { [p.dataset.pick]: p.dataset.id } });
+      if (p.dataset.pick === 'task') saveTasks({ sound: p.dataset.id });
+      else saveAlerts({ sounds: { [p.dataset.pick]: p.dataset.id } });
     }
   });
   $('volume').addEventListener('input', () => { alerts.volume = Number($('volume').value); $('volText').textContent = alerts.volume + '%'; });
@@ -1169,7 +1256,7 @@
     const st = {
       granted: ['ok', '已允许', '通知样式', '横幅样式、锁屏显示可以在 macOS「系统设置 → 通知」里改'],
       denied: ['warn', '未允许', '去系统设置打开', '现在只有刘海和提示音会提醒你'],
-      unknown: ['off', '还没询问', '允许通知', '第一次发通知时，macOS 会问你一次'],
+      unknown: ['off', '未开启', '允许通知', '第一次发通知时，macOS 会问你一次'],
     }[permission] || [];
     $('permPill').className = 'pill ' + st[0];
     $('permPill').textContent = st[1];
@@ -1218,7 +1305,7 @@
     let sound = 'none';
     if (paused) no('没响：提醒已暂停');
     else if (toolOff) no('没响：' + t.toolName + ' 的「' + name + '」提醒已关');
-    else if (snd === 'none') no('没响：' + name + '的提示音选了「不要声音」');
+    else if (snd === 'none') no('没响：' + name + '的提示音设为「不响」');
     else if (alerts.volume === 0) no('没响：音量是 0');
     else { sound = snd; log.push('<span>响了「' + esc(soundName(snd)) + '」</span>'); }
 
@@ -1271,7 +1358,7 @@
         const chip = (k, label) => '<button class="chip ' + k + '" data-tool="' + t.id + '" data-state="' + k + '" aria-pressed="' + (t.connected && p[k]) + '"' +
           (t.connected ? '' : ' disabled') + '><i></i>' + label + '</button>';
         return '<div class="row"' + (t.connected ? '' : ' style="opacity:.45"') + '><div class="glyph ' + cls + '">' + letter + '</div><div class="text"><div class="title">' + esc(t.name) +
-          '</div><div class="sub">' + (t.connected ? '响铃和通知' : '先在「连接」里连接') + '</div></div><div class="chips">' + chip('wait', '等你') + chip('done', '完成') + '</div></div>';
+          '</div>' + (t.connected ? '' : '<div class="sub">先在「连接」里连接</div>') + '</div><div class="chips">' + chip('wait', '等你') + chip('done', '完成') + '</div></div>';
       }).join('');
     }
     const connected = (id) => Boolean(info.tools.find((t) => t.id === id)?.connected);
@@ -1293,10 +1380,18 @@
   }
   $('dsLow').addEventListener('input', () => { $('dsLow').value = $('dsLow').value.replace(/[^\d.]/g, ''); });
   $('dsLow').addEventListener('change', saveDsLow);
+  for (const [id, key] of [['taskFrom', 'from'], ['taskTo', 'to']]) {
+    $(id).addEventListener('change', () => {
+      const minutes = textMinutes($(id).value);
+      if (minutes === null || !taskPrefs) return;
+      taskPrefs[key] = minutes;
+      saveTasks({ [key]: minutes });
+    });
+  }
   $('dsLow').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('dsLow').blur(); });
 
   function renderAlerts() {
-    if (!alerts || !info) return;
+    if (!ready() || !info) return;
     renderSounds();
     if (document.activeElement !== $('volume')) { $('volume').value = alerts.volume; $('volText').textContent = alerts.volume + '%'; }
     if (document.activeElement !== $('dsLow')) $('dsLow').value = alerts.dsLow.amount;
@@ -1304,7 +1399,7 @@
     renderPerTool();
   }
   function renderNotchAndAlerts() {
-    if (!notch || !alerts) return;
+    if (!ready()) return;
     renderSwitches();
     renderAlerts();
     layoutSegs();
@@ -1337,7 +1432,7 @@
   }
   document.addEventListener('click', (e) => { if (e.target.id === 'revealDiag') send({ kind: 'revealFile', path: $('diagSub').dataset.path }); });
 
-  const RESET_SUB = '外观、刘海、提醒和菜单栏额度恢复默认。已连接的工具、网络线路和 DeepSeek Key 不变';
+  const RESET_SUB = '外观、刘海、提醒、手上的事和菜单栏额度恢复默认。已连接的工具、网络线路、DeepSeek Key 和记下的事不变';
   $('resetBtns').addEventListener('click', async (e) => {
     const step = e.target.closest('[data-reset]')?.dataset.reset;
     if (!step) return;
@@ -1381,6 +1476,7 @@
       if (info.config.theme && info.config.theme !== theme) applyTheme(info.config.theme);
       notch = info.notch;
       alerts = info.config.alerts;
+      taskPrefs = info.config.tasks || null;
       renderConnect();
       renderNotchAndAlerts();
       renderQuotaSwitches();
@@ -1390,7 +1486,7 @@
     } catch {
       if (!offline) {
         offline = true;
-        $('tools').innerHTML = '<div class="row"><div class="text"><div class="title">后台还没启动</div><div class="sub">稍等几秒，Fire Ring 正在启动后台服务</div></div></div>';
+        $('tools').innerHTML = '<div class="row"><div class="text"><div class="title">正在启动</div><div class="sub">稍等几秒</div></div></div>';
       }
     }
     const fast = info && info.update && ['checking', 'downloading'].includes(info.update.phase);

@@ -19,6 +19,15 @@ const TOOL_NAME = {
 const WINDOW_NAME = { five_hour: '5 小时', weekly: '每周' };
 const toolName = (s) => TOOL_NAME[s.provider] || s.providerName || '任务';
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+// 每周额度要几天后才重置：不是今天的，带上明天或星期几。
+function resetAt(ms, nowMs) {
+  const day = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const days = Math.round((day(ms) - day(nowMs)) / 86_400_000);
+  const d = new Date(ms);
+  const prefix = days <= 0 ? '' : days === 1 ? '明天 ' : days < 7 ? WEEKDAYS[d.getDay()] + ' ' : (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 ';
+  return prefix + hhmm(ms);
+}
 
 export function createAlerts({
   now = Date.now,
@@ -37,7 +46,7 @@ export function createAlerts({
   let quotaPrimed = false;
 
   // 一条提醒：声音、通知和文字都按现在的设置定好，App 照做即可。
-  function push(kind, { sound, notify, title, plain, body, session = null }) {
+  function push(kind, { sound, notify, title, plain, body, session = null, plainBody = session ? '点一下回到对话' : body, tasks }) {
     const { alerts } = config();
     if (alerts.pausedUntil > now()) return;
     const volume = alerts.volume;
@@ -53,7 +62,8 @@ export function createAlerts({
       volume,
       notify,
       title: alerts.notify.title ? title : plain,
-      body: alerts.notify.title ? body : '打开 Fire Ring 查看',
+      body: alerts.notify.title ? body : plainBody,
+      ...(tasks && { tasks }),
     });
     while (events.length > KEEP) events.shift();
     // 只记种类、会话编号和发了什么，不记标题和对话内容
@@ -62,13 +72,32 @@ export function createAlerts({
       + ' 声音=' + (wantsSound ? sound : '无') + ' 通知=' + (notify ? '是' : '否'));
   }
 
+  function tasks(alert, tasksById, { islandEnabled }) {
+    const { ids, at } = alert;
+    const first = tasksById instanceof Map ? tasksById.get(ids[0]) : tasksById[ids[0]];
+    if (!first) return;
+    const prefs = config().tasks;
+    const count = ids.length;
+    const overdue = first.dueAt !== null && first.dueAt <= at;
+    push('task', {
+      sound: prefs.sound,
+      notify: prefs.notify || islandEnabled === false,
+      title: count === 1 && overdue ? '到点了：' + first.text : '还有 ' + count + ' 件事放着没做完',
+      body: first.text + (count > 1 ? ' 等 ' + count + ' 件' : ''),
+      plain: '有事放着没做完',
+      plainBody: '点一下看看',
+      tasks: ids,
+    });
+  }
+
   function sessionAlert(kind, s, extra = '') {
     const { alerts } = config();
     const which = kind === 'done' ? 'done' : 'wait';
     const tool = alerts.tools[s.provider];
     if (tool && !tool[which]) return;
     const name = toolName(s);
-    const label = s.title || s.project || '';
+    // 没有标题时用项目文件夹名，不把完整路径放进通知。
+    const label = s.title || (s.project ? String(s.project).split('/').filter(Boolean).pop() || '' : '');
     const text = {
       wait: [name + ' 在等你', name + ' 有 1 个任务在等你'],
       remind: [name + ' 还在等你', name + ' 有 1 个任务还在等你'],
@@ -79,7 +108,7 @@ export function createAlerts({
       notify: alerts.notify[which],
       title: text[0],
       plain: text[1],
-      body: label + extra,
+      body: label ? label + extra : extra.replace(/^ · /, ''),
       session: s.id,
     });
   }
@@ -142,7 +171,7 @@ export function createAlerts({
       if (w.reset || w.leftPercent > alerts.codexLow) { lowFired.delete(key); continue; }
       const left = Math.max(0, Math.round(w.leftPercent));
       const title = 'Codex ' + (WINDOW_NAME[w.kind] || '') + '额度剩 ' + left + '%';
-      fire(key, w.resetsAt, { title, plain: title, body: w.resetsAt ? hhmm(w.resetsAt * 1000) + ' 重置' : '' });
+      fire(key, w.resetsAt, { title, plain: title, body: w.resetsAt ? resetAt(w.resetsAt * 1000, now()) + ' 重置' : '' });
     }
 
     const reading = providers.dsh && alerts.dsLow.on ? deepseekBalance() : null;
@@ -153,7 +182,7 @@ export function createAlerts({
       else {
         const money = (main.currency === 'USD' ? '$' : '¥') + total.toFixed(2);
         const title = 'DeepSeek 余额只剩 ' + money;
-        fire('deepseek', true, { title, plain: title, body: '低于你设的 ¥' + alerts.dsLow.amount + '，记得充值' });
+        fire('deepseek', true, { title, plain: title, body: '低于你设的 ' + money.slice(0, 1) + alerts.dsLow.amount + '，记得充值' });
       }
     }
     quotaPrimed = true;
@@ -161,6 +190,7 @@ export function createAlerts({
 
   return {
     observe,
+    tasks,
     /** 最新的序号和最近的提醒，给刘海页面转交 App。 */
     latest: () => ({ seq, events: events.slice() }),
   };

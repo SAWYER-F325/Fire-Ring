@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { follow, forgetOthers } from './log-follow.mjs';
 import { DATA_DIR } from './config.mjs';
 import { windowOf } from './window.mjs';
 
@@ -156,7 +157,6 @@ export function readAntigravitySessions(now = Date.now()) {
   return out;
 }
 
-const USAGE_CACHE = new Map();
 const FIVE_HOUR_MS = 5 * 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60_000;
@@ -182,29 +182,24 @@ function readAntigravitySnapshot(now) {
   return windows.length ? { observedAt, windows, plan } : null;
 }
 
-function parseTranscriptUsage(file) {
-  const entries = [];
-  let text;
-  try {
-    text = fs.readFileSync(file, 'utf8');
-  } catch {
-    return entries;
-  }
-  for (const line of text.split('\n')) {
-    if (!line.includes('PLANNER_RESPONSE') || !line.includes('output_tokens')) continue;
+const USAGE_LOG = {
+  name: 'antigravity-usage',
+  start: () => ({ entries: [] }),
+  line(s, line) {
+    if (!line.includes('PLANNER_RESPONSE') || !line.includes('output_tokens')) return;
     try {
       const rec = JSON.parse(line);
-      if (rec.type !== 'PLANNER_RESPONSE') continue;
+      if (rec.type !== 'PLANNER_RESPONSE') return;
       const at = Date.parse(rec.created_at) || 0;
-      if (!at) continue;
+      if (!at) return;
       const input = Number(rec.input_tokens) || 0;
       const cacheRead = Number(rec.cache_read_tokens) || 0;
       const output = Number(rec.output_tokens) || 0;
-      entries.push({ at, model: typeof rec.model === 'string' ? rec.model : '', total: input + cacheRead + output, active: input + output });
+      s.entries.push({ at, model: typeof rec.model === 'string' ? rec.model : '', total: input + cacheRead + output, active: input + output });
     } catch { /* skip malformed */ }
-  }
-  return entries;
-}
+  },
+  result: (s) => s.entries,
+};
 
 /** Reads Antigravity real-time local token usage and optional local quota snapshot. */
 export function readAntigravityQuota(now = Date.now()) {
@@ -234,13 +229,11 @@ export function readAntigravityQuota(now = Date.now()) {
   }
   files.sort((a, b) => b.mtime - a.mtime);
 
-  for (const { file, mtime, size } of files.slice(0, 20)) {
-    let hit = USAGE_CACHE.get(file);
-    if (!hit || hit.mtime !== mtime || hit.size !== size) {
-      hit = { mtime, size, entries: parseTranscriptUsage(file) };
-      USAGE_CACHE.set(file, hit);
-    }
-    for (const item of hit.entries) {
+  const recent = files.slice(0, 20);
+  forgetOthers(USAGE_LOG, recent);
+  for (const { file, mtime, size } of recent) {
+    const entries = follow(USAGE_LOG, file, mtime, size) || [];
+    for (const item of entries) {
       if (item.at >= fiveHourCutoff) {
         fiveHour.messages += 1;
         fiveHour.totalTokens += item.total;

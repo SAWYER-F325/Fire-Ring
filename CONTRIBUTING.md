@@ -21,6 +21,7 @@
 这些是 Fire Ring 一直遵守的，PR 也请保持：
 
 - **隐私**：任务状态只在本机读取，不上传、不写进日志任何对话内容、Key、令牌或 Cookie。
+- **本机后台**：后台只认带对令牌（`X-Bridge-Token`）的请求，因为本机端口同一台 Mac 上的其他账户也连得上。新加的调用方请用现成的 `api()`、`bridgeRequest()`、`hook-relay.mjs` 或插件里的 `call()`，`bridge/test/bridge-token.test.mjs` 会检查。
 - **网络**：所有对外请求都经过 `bridge/src/egress.mjs`，遵守用户在「设置 → 网络」里选的线路；连不上就停下报错，不偷偷换线路或直连。新增联网功能请先在 Issue 里说明。
 - **不借用登录**：不拿用户在其他软件里的登录凭据去调用没有公开的接口。接入新工具优先用官方提供的方式：本机记录、钩子（hooks）、插件。
 - **不打扰**：默认安静，新提醒、新弹窗默认关闭或可以关掉。
@@ -28,13 +29,13 @@
 
 ## 接入新的 AI 工具
 
-现在支持 Claude Code、Codex、DeepSeek Harness。很欢迎接入更多工具（比如 Cursor、Kimi Code、Grok、Antigravity），可以参考已有的接法：
+现在支持 Claude Code、Codex、Antigravity、Cursor、Grok、DeepSeek Harness。很欢迎接入更多工具（比如 Kimi Code），可以参考已有的接法：
 
-- 读本机记录：`bridge/src/providers.mjs`（Claude Code、Codex）
+- 读本机记录：`bridge/src/providers.mjs`（Claude Code、Codex）、`provider-antigravity.mjs`（Antigravity）。记录文件会越写越大，按行读的工具请用 `bridge/src/log-follow.mjs`，它只读新写进来的部分。
+- 钩子（hooks）：`provider-cursor.mjs`、`provider-grok.mjs`，工具在任务开始、结束时运行 `bridge/src/hook-relay.mjs` 上报状态。
 - 插件：`integrations/deepseek-harness/`（DeepSeek Harness）
-- 钩子（hooks）：Cursor、Kimi Code、Antigravity 等都支持在任务开始、结束时运行一条命令，很适合用来上报状态。
 
-刘海里每条任务前的小 logo 在 `app/logos/`，Cursor、Kimi、Grok 的已经放好了，接入时在 `app/index.html` 的 `LOGOS` 里加上即可。
+刘海里每条任务前的小 logo 在 `app/logos/`，Kimi 的已经放好了，接入时在 `app/index.html` 的 `LOGOS` 里加上即可。
 
 请同时补上测试（`bridge/test/`），并在设置的「连接」里给出连接、断开的说明。连接时改动了用户的配置文件，断开时要能原样恢复。
 

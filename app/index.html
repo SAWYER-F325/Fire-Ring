@@ -121,6 +121,18 @@
   .act.hot { filter: brightness(1.1); }
   .act:active { transform: scale(.95); }
 
+  /* 手上的事：放下太久的事，刘海弹出来提醒；暖橙色，和 AI 的红、蓝、绿分开。 */
+  .tasky { color: #ffb347; }
+  .tdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ffb347; box-shadow: 0 0 8px rgba(255,179,71,.8); }
+  .taskHead { display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 8px; font-size: 12px; color: var(--ink-2); }
+  .taskHead svg { color: #ffb347; }
+  .peekRow.taskRow { height: 52px; gap: 8px; }
+  .act.task { background: linear-gradient(180deg, #ffc46b, #ff9a2e); }
+  .act.ghost { color: var(--ink); background: rgba(255,255,255,.12); padding: 0 12px; }
+  .act.ghost.hot { background: rgba(255,255,255,.2); filter: none; }
+  .taskFoot { display: flex; justify-content: flex-end; gap: 2px; padding: 4px 2px 0; }
+  .ring { flex: 0 0 auto; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.6px #ffb347; }
+  .ring.now { background: radial-gradient(circle, #ffb347 0 3px, transparent 3.5px); }
   .more {
     height: 28px; line-height: 28px; text-align: center; border-radius: 14px; cursor: pointer;
     font-size: 11px; color: var(--ink-2); transition: background-color 420ms var(--ease-liquid);
@@ -156,7 +168,7 @@
   .line.hot .row, .more.hot { background: rgba(255,138,61,.14); transition-duration: 240ms; }
   .row:active, .more:active { background: rgba(255,138,61,.22); transition-duration: 90ms; }
   .time { flex: 0 0 auto; font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-  .line.clearable .time, .line.dismissable .time { padding-right: 28px; }
+  .line.clearable .time, .line.dismissable .time, .line.taskLine .time { padding-right: 28px; }
   .clear {
     position: absolute; right: 8px; top: 12px; width: 24px; height: 24px; border: 0; padding: 0;
     border-radius: 50%; background: transparent; color: var(--ink-2); cursor: pointer;
@@ -237,6 +249,7 @@
     list: 'rgba(255,106,43,.22)',
     waiting: 'rgba(255,74,38,.42)',
     finished: 'rgba(95,227,161,.34)',
+    tasks: 'rgba(255,170,60,.36)',
   };
   const FLAME = 'M12 2c1 3.6 6.5 6.2 6.5 12.2a6.5 6.5 0 0 1-13 0c0-2.600 1.300-4.600 2.900-5.900.3 1.700 1.100 2.800 2.300 3.300C10.500 8.300 10.700 5 12 2z';
 
@@ -288,6 +301,10 @@
   let arrivalsReady = false;
   let lastFinishedAt = 0;
   let knownWaiting = new Set();
+  let taskView = null;           // 手上的事：{ on, quiet, alert, tasks }
+  let taskSeq = null;            // 已经弹过的提醒
+  let taskPeekIds = null;        // 正在弹出的提醒里还剩哪几件
+  const TASK_PEEK_MS = 15000;
 
   const api = (path, options = {}) => fetch(ENDPOINT + path, {
     cache: 'no-store', ...options, headers: { 'X-Bridge-Token': window.__BRIDGE_TOKEN__ || '' },
@@ -330,9 +347,39 @@
     return minutes ? minutes + ' 分钟' : '刚开始';
   }
 
+  const taskOn = () => Boolean(taskView && taskView.on !== false);
+  const openTasks = () => (taskOn() && Array.isArray(taskView.tasks) ? taskView.tasks.filter((t) => !t.doneAt).sort((a, b) => Number(b.focus) - Number(a.focus)) : []);
+  const taskById = (id) => openTasks().find((t) => t.id === id);
+  function span(ms) {
+    const m = Math.max(0, Math.floor(ms / MINUTE));
+    if (m < 60) return m + ' 分钟';
+    const h = Math.floor(m / 60);
+    return h + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : '');
+  }
+  const two = (n) => String(n).padStart(2, '0');
+  // 今天的只写钟点，明天的写「明天」，再往后写日期（和菜单栏面板一样）。
+  function clock(ms) {
+    const d = new Date(ms);
+    const now = new Date();
+    const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+    return (days === 0 ? '' : days === 1 ? '明天 ' : (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日 ') + two(d.getHours()) + ':' + two(d.getMinutes());
+  }
+  function taskTime(t) {
+    const now = Date.now();
+    const due = t.dueAt && t.dueAt > now ? ' · ' + clock(t.dueAt) + ' 提醒你' : '';
+    if (t.focus) return (now - (t.focusSince || now) < MINUTE ? '正在做 · 刚开始' : '正在做 · ' + span(now - t.focusSince)) + (t.mutedToday ? ' · 今天不再提醒' : due);
+    if (t.mutedToday) return '今天不再提醒';
+    if (t.snoozeUntil > now) return clock(t.snoozeUntil) + ' 再提醒你';
+    if (t.dueAt && t.dueAt > now) return clock(t.dueAt) + ' 提醒你';
+    if (t.dueAt) return now - t.dueAt < MINUTE ? '到点了' : '到点了，过了 ' + span(now - t.dueAt);
+    const away = now - (t.putDownAt || t.createdAt || now);
+    return away < MINUTE ? '刚放下' : '放下 ' + span(away) + '了';
+  }
+
   function clearPeek() {
     clearTimeout(peekTimer);
     peekIds = null;
+    taskPeekIds = null;
     demoItem = null;
     lastSignature = null;
   }
@@ -370,8 +417,9 @@
 
     if (justFinished.length && !onlyWaiting()) burn();
     const arrived = [...(autoPeek && !onlyWaiting() ? justFinished : []), ...(peekWait ? justWaiting : [])];
-    if (!arrived.length || (showList && !peekIds)) return;
+    if (!arrived.length || (showList && !peekIds && !taskPeekIds)) return;
 
+    taskPeekIds = null;
     peekIds = new Set([...(peekIds || []), ...arrived.map((s) => s.id)]);
     showList = true;
     lastSignature = null;
@@ -386,7 +434,7 @@
     const open = Boolean(mode && cardEl);
     const widest = Math.max(left.offsetWidth, right.offsetWidth);
     const barWidth = NOTCH + 2 * (widest ? widest + 26 : 8);
-    const width = open ? (mode === 'peek' ? PEEK_WIDTH : LIST_WIDTH) : barWidth;
+    const width = open ? (mode === 'list' ? LIST_WIDTH : PEEK_WIDTH) : barWidth;
     const height = open ? Math.min(MAX_HEIGHT, BAR + cardEl.offsetHeight) : BAR;
 
     const key = width + ',' + height + ',' + open;
@@ -411,18 +459,45 @@
       '<div class="peekRow" data-id="' + esc(s.id) + '">' +
         '<span class="' + s.status + '">' + icon(s.status, s.status === 'finished' ? 17 : 18, false) + '</span>' +
         '<div class="text"><div class="title">' + esc(label(s)) + '</div><div class="meta">' + metaHtml(s) + '</div></div>' +
-        '<button class="act ' + s.status + '" data-act="open">' + (s.status === 'waiting' ? '去确认' : '回到对话') + '</button>' +
+        '<button class="act ' + s.status + '" data-act="open">' + (s.status === 'waiting' ? '去处理' : '回到对话') + '</button>' +
       '</div>').join('') +
       (moreCount ? '<div class="more" data-act="more">查看全部 ' + moreCount + ' 项</div>' : '');
   }
 
+  const BELL = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/></svg>';
+  function taskPeekHtml(rows) {
+    const due = rows.filter((t) => t.dueAt && t.dueAt <= Date.now());
+    const head = due.length === rows.length && rows.length === 1 ? '到点了' : '还有 ' + rows.length + ' 件事放着没做完';
+    return '<div class="taskHead">' + BELL + esc(head) + '</div>' + rows.slice(0, 3).map((t) =>
+      '<div class="line" data-task="' + esc(t.id) + '"><div class="peekRow taskRow burnable">' +
+        '<span class="ring"></span>' +
+        '<div class="text"><div class="title">' + esc(t.text) + '</div><div class="meta"><span class="metaText">' + esc(taskTime(t)) + '</span></div></div>' +
+        '<button class="act ghost" data-tact="done">做完了</button>' +
+        '<button class="act task" data-tact="focus">回到这件</button>' +
+      '</div></div>').join('') +
+      (rows.length > 3 ? '<div class="more" data-tact="all">还有 ' + (rows.length - 3) + ' 件，查看全部</div>' : '') +
+      '<div class="taskFoot"><button class="brandBtn" data-tact="snooze">半小时后再说</button><button class="brandBtn" data-tact="mute">今天不再提醒</button></div>';
+  }
+
+  function taskListHtml(rows) {
+    return '<div class="groupLabel"><div class="burnable"><span>手上的事</span></div></div>' + rows.map((t) =>
+      '<div class="line taskLine" data-task="' + esc(t.id) + '">' +
+        '<div class="row burnable" data-tact="focus">' +
+          '<span class="ring' + (t.focus ? ' now' : '') + '"></span>' +
+          '<div class="text"><div class="title">' + esc(t.text) + '</div></div>' +
+          '<span class="time">' + esc(taskTime(t)) + '</span>' +
+        '</div>' +
+        '<button class="clear" data-tact="done" aria-label="做完了"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>' +
+      '</div>').join('');
+  }
+
   const BRAND = '<div class="brandRow" aria-label="Fire Ring">' +
     '<div class="brandLeft"><svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path fill="#e0231c" d="M12 1C13.2 5.5 20 9 20 15.5C20 20 16.4 23 12 23C7.6 23 4 20 4 15.5C4 12.5 5.6 10 7.5 8.5C7.9 10.3 8.7 11.3 9.9 11.8C9.5 7.8 10.4 4 12 1Z"/><path fill="#ff7a2b" d="M12.5 8C13.3 11 17 13 17 17C17 20.2 14.8 22.3 12 22.3C9.2 22.3 7 20.2 7 17.2C7 15.4 7.9 14 9 13C9.3 14.2 9.8 14.9 10.7 15.3C10.5 12.6 11.2 10 12.5 8Z"/><path fill="#ffd84a" d="M12.3 14.5C12.8 16.2 14.7 17.2 14.7 19.2C14.7 20.8 13.5 21.8 12 21.8C10.5 21.8 9.3 20.8 9.3 19.3C9.3 17.7 11.6 16.5 12.3 14.5Z"/></svg><span>Fire Ring</span></div>' +
-    '<div class="brandActs"><button class="brandBtn" data-act="openPanel" title="打开菜单栏面板">面板</button><button class="brandBtn" data-act="openPreferences" title="打开设置">设置</button></div>' +
+    '<div class="brandActs"><button class="brandBtn" data-act="capture" title="记一件事">记一件事</button><button class="brandBtn" data-act="openPanel" title="打开菜单栏面板">面板</button><button class="brandBtn" data-act="openPreferences" title="打开设置">设置</button></div>' +
     '</div>';
 
-  function listHtml(groups) {
-    return BRAND + groups.map(([name, rows]) =>
+  function listHtml(groups, tasks) {
+    return BRAND + (tasks.length ? taskListHtml(tasks) : '') + groups.map(([name, rows]) =>
       '<div class="groupLabel"><div class="burnable"><span>' + name + '</span>' +
         (name === '完成' ? '<button class="clearAll" data-act="clearAll">全部清除</button>' : '') +
       '</div></div>' + rows.map((s) =>
@@ -444,7 +519,10 @@
     const finished = onlyWaiting() ? [] : ofStatus('finished');
     const running = onlyWaiting() ? [] : ofStatus('running');
 
-    const leftHtml = (waiting.length ? chip('waiting', waiting.length) : '') + (finished.length ? chip('finished', finished.length) : '');
+    // 提醒了几次都没理的事，只在刘海上留个小圆点。
+    const quiet = taskOn() && Number.isSafeInteger(taskView.quiet) && taskView.quiet > 0 ? taskView.quiet : 0;
+    const leftHtml = (quiet ? '<span class="chip tasky" title="有放了很久的事"><i class="tdot"></i>' + quiet + '</span>' : '') +
+      (waiting.length ? chip('waiting', waiting.length) : '') + (finished.length ? chip('finished', finished.length) : '');
     if (leftHtml !== lastLeftHtml) { lastLeftHtml = leftHtml; left.innerHTML = leftHtml; }
     const rightHtml = running.length ? chip('running', running.length) : '';
     if (rightHtml !== lastRightHtml) { lastRightHtml = rightHtml; right.innerHTML = rightHtml; }
@@ -456,8 +534,12 @@
     // the fire is out (each burn ends with a render).
     if (burning) return;
 
-    const total = waiting.length + finished.length + running.length + (demoItem ? 1 : 0);
-    const mode = !showList || !total ? null : peekIds ? 'peek' : 'list';
+    const tasks = openTasks().sort((a, b) => (b.focus ? 1 : 0) - (a.focus ? 1 : 0));
+    const taskRows = taskPeekIds ? taskPeekIds.map(taskById).filter(Boolean) : [];
+    if (taskPeekIds && !taskRows.length) { clearPeek(); showList = false; }
+
+    const total = waiting.length + finished.length + running.length + (demoItem ? 1 : 0) + tasks.length;
+    const mode = !showList || !total ? null : peekIds ? 'peek' : taskPeekIds ? 'tasks' : 'list';
     if (!mode) {
       cardHost.querySelector('.card')?.classList.remove('in');
       layout(null);
@@ -465,13 +547,16 @@
     }
     const moreCount = mode === 'peek' && !demoItem && total > peekRows.length ? total : 0;
     const groups = [['等你', waiting], ['完成', finished], ['在跑', running]].filter(([, rows]) => rows.length);
+    const taskSig = (rows) => rows.map((t) => t.id + ':' + t.text + ':' + taskTime(t)).join('|');
     const signature = mode === 'peek'
       ? 'peek|' + moreCount + '|' + peekRows.map((s) => s.id + ':' + s.status + ':' + label(s)).join('|')
-      : 'list|' + groups.flatMap(([, rows]) => rows).map((s) => s.id + ':' + s.status + ':' + label(s) + ':' + timeText(s)).join('|');
+      : mode === 'tasks' ? 'tasks|' + taskSig(taskRows)
+      : 'list|' + taskSig(tasks) + '|' + groups.flatMap(([, rows]) => rows).map((s) => s.id + ':' + s.status + ':' + label(s) + ':' + timeText(s)).join('|');
 
-    const width = mode === 'peek' ? PEEK_WIDTH : LIST_WIDTH;
+    const width = mode === 'list' ? LIST_WIDTH : PEEK_WIDTH;
     root.style.setProperty('--open-w', width + 'px');
-    root.style.setProperty('--glow', mode === 'list' ? GLOW.list : peekRows.some((s) => s.status === 'waiting') ? GLOW.waiting : GLOW.finished);
+    root.style.setProperty('--glow', mode === 'list' ? GLOW.list : mode === 'tasks' ? GLOW.tasks
+      : peekRows.some((s) => s.status === 'waiting') ? GLOW.waiting : GLOW.finished);
 
     let cardEl = cardHost.querySelector('.card');
     if (!cardEl || cardEl.dataset.mode !== mode) {
@@ -482,7 +567,8 @@
     if (signature !== lastSignature) {
       lastSignature = signature;
       hotEl = null;
-      cardEl.querySelector('.cardInner').innerHTML = mode === 'peek' ? peekHtml(peekRows, moreCount) : listHtml(groups);
+      cardEl.querySelector('.cardInner').innerHTML = mode === 'peek' ? peekHtml(peekRows, moreCount)
+        : mode === 'tasks' ? taskPeekHtml(taskRows) : listHtml(groups, tasks);
     }
 
     layout(mode);
@@ -556,14 +642,66 @@
   const finishedLines = () => [...cardHost.querySelectorAll('.line.clearable:not(.burning)')];
 
   function dismiss(session) {
+    const seen = session.status;
     session.status = 'idle';
     session.finished = false;
-    api('/dismiss?id=' + encodeURIComponent(session.id), { method: 'POST' }).catch(() => {});
+    api('/dismiss?id=' + encodeURIComponent(session.id) + '&seen=' + seen, { method: 'POST' }).catch(() => {});
+  }
+
+  const taskPost = (path, body) => api(path, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) })
+    .then((r) => r.json()).then((reply) => { if (reply && reply.tasks) { taskView = reply.tasks; render(); } }).catch(() => {});
+
+  function onTaskClick(target) {
+    const act = target.dataset.tact;
+    const wasPeek = Boolean(taskPeekIds);
+    const shown = taskPeekIds ? [...taskPeekIds] : [];
+    if (act === 'all') { taskPeekIds = null; lastSignature = null; render(); return; }
+    if (act === 'snooze' || act === 'mute') {
+      taskPost(act === 'snooze' ? '/tasks/snooze' : '/tasks/mute-today', act === 'snooze' ? { ids: shown, minutes: 30 } : { ids: shown });
+      showList = false;
+      clearPeek();
+      render();
+      return;
+    }
+    const line = target.closest('[data-task]');
+    const id = line && line.dataset.task;
+    if (!id) return;
+    // 卡片上其他几件，你也看到了：不算没理。
+    const others = shown.filter((x) => x !== id);
+    if (others.length) taskPost('/tasks/touch', { ids: others });
+    if (taskPeekIds) taskPeekIds = others.length ? others : null;
+    if (act === 'done') {
+      send({ kind: 'burn', scope: 'one' });
+      const t = taskById(id);
+      if (t) t.doneAt = Date.now();
+      api('/tasks/done?id=' + encodeURIComponent(id), { method: 'POST' }).catch(() => {});
+      burnAway([line]).then(() => {
+        if (wasPeek && !taskPeekIds) { showList = false; clearPeek(); }
+        lastSignature = null;
+        render();
+      });
+      return;
+    }
+    if (act === 'focus') {
+      taskPost('/tasks/focus?id=' + encodeURIComponent(id));
+      if (wasPeek && taskPeekIds === null) { showList = false; clearPeek(); }
+      lastSignature = null;
+      render();
+    }
   }
 
   cardHost.addEventListener('click', (event) => {
+    const taskTarget = event.target.closest('[data-tact]');
+    if (taskTarget) { onTaskClick(taskTarget); return; }
     const target = event.target.closest('[data-act]');
     if (!target) return;
+    if (target.dataset.act === 'capture') {
+      showList = false;
+      clearPeek();
+      render();
+      send({ kind: 'capture' });
+      return;
+    }
     if (target.dataset.act === 'openPanel' || target.dataset.act === 'openPreferences') {
       showList = false;
       clearPeek();
@@ -620,6 +758,7 @@
   window.__pointer = (x, y) => {
     const el = document.elementFromPoint(x, y);
     setHot(el ? el.closest('.clear, .act, .more, .clearAll, .brandBtn') || el.closest('.line') : null);
+    if (hotEl?.closest('.taskRow')) setHot(hotEl.classList.contains('act') ? hotEl : null);
     if (hotEl?.classList.contains('clear')) hotEl.closest('.line').classList.add('hot');
     cardHost.querySelectorAll('.line.hot').forEach((line) => {
       if (line !== hotEl && line !== hotEl?.closest('.line')) line.classList.remove('hot');
@@ -636,16 +775,16 @@
     if (inside) {
       // A peek's buttons are the point of it, so pointing at one only holds it
       // open. The full list comes from the bare bar, or the peek's own link.
-      if (peekIds) { clearTimeout(peekTimer); return; }
-      const anything = sessions.some((s) => s.status !== 'idle' && (!onlyWaiting() || s.status === 'waiting'));
+      if (peekIds || taskPeekIds) { clearTimeout(peekTimer); return; }
+      const anything = sessions.some((s) => s.status !== 'idle' && (!onlyWaiting() || s.status === 'waiting')) || openTasks().length > 0;
       if (anything && !showList) { showList = true; render(); }
       return;
     }
-    if (peekIds) { armPeek(PEEK_LEAVE_MS); return; }
+    if (peekIds || taskPeekIds) { armPeek(PEEK_LEAVE_MS); return; }
     // 离开就收：120ms 缓冲，指针在缓冲期内回来会取消。
     collapseTimer = setTimeout(() => {
       // A peek may have arrived during the grace period; it closes on its own.
-      if (showList && !peekIds) { showList = false; lastSignature = null; render(); }
+      if (showList && !peekIds && !taskPeekIds) { showList = false; lastSignature = null; render(); }
     }, 120);
   };
 
@@ -674,6 +813,30 @@
     alertSeq = a.seq;
   }
 
+  // 放下的事到点了：刘海弹出一张卡片，把这次要提醒的几件一起列出来。
+  // 第一次只记下序号，重启不会把旧提醒再弹一遍。
+  // 第一次拿到数据就记下起点（还没有提醒也算 0）；页面打开前一会儿刚发的那条照样弹。
+  const PAGE_OPENED = Date.now();
+  function checkTaskAlert() {
+    if (!taskView) return;
+    const alert = taskView.alert && typeof taskView.alert.seq === 'number' ? taskView.alert : null;
+    if (taskSeq === null) {
+      const fresh = alert && alert.at >= PAGE_OPENED - 15000;
+      taskSeq = alert ? alert.seq - (fresh ? 1 : 0) : 0;
+    }
+    if (!alert) return;
+    if (alert.seq < taskSeq) { taskSeq = alert.seq; return; }
+    if (alert.seq === taskSeq) return;
+    taskSeq = alert.seq;
+    const ids = (alert.ids || []).filter((id) => taskById(id));
+    if (!ids.length || !shownNow) return;
+    if (peekIds || (showList && !taskPeekIds)) return;   // 正在看别的卡片或列表：列表里本来就有这几件
+    taskPeekIds = ids;
+    showList = true;
+    lastSignature = null;
+    armPeek(Math.max(peekMs, TASK_PEEK_MS));
+  }
+
   // 设置里点「试一下」：弹出一张演示卡片
   const DEMO_ID = '__demo';
   const DEMO = {
@@ -694,9 +857,10 @@
     armPeek(peekMs);
   }
 
-  // 点了系统通知：打开那个对话
+  // 点了系统通知：打开那个对话。刘海关着时列表是空的，从后台最新的会话里找。
+  let latestSessions = [];
   window.__openSession = (id) => {
-    const session = byId(String(id));
+    const session = byId(String(id)) || latestSessions.find((s) => s.id === String(id));
     if (!session) return;
     if (session.status === 'finished') dismiss(session);
     openTarget(session);
@@ -713,6 +877,7 @@
 
   function apply(data) {
     forwardAlerts(data.alerts);
+    latestSessions = Array.isArray(data.sessions) ? data.sessions : [];
     const enabled = data.islandEnabled !== false;
     if (enabled !== islandEnabled) {
       islandEnabled = enabled;
@@ -726,12 +891,14 @@
     peekMs = (data.peekSeconds || 6) * 1000;
     const was = new Map(sessions.map((s) => [s.id, s.status]));
     sessions = Array.isArray(data.sessions) ? data.sessions : [];
+    taskView = data.tasks || null;
     // Completions cleared elsewhere (opened in their own app, or from the
     // menu bar) burn away here too rather than vanish.
     const gone = finishedLines().filter((line) => was.get(line.dataset.id) === 'finished' && (byId(line.dataset.id)?.status ?? 'idle') === 'idle');
     if (gone.length) burnAway(gone, 80).then(render);
     updateVisibility();
     checkArrivals();
+    checkTaskAlert();
     showDemo(data.demo);
     render();
   }

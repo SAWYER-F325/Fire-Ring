@@ -174,6 +174,10 @@ final class PreferencesWindow: NSObject, NSWindowDelegate, WKScriptMessageHandle
         return text
     }
 
+    private func hotKeySlot(_ body: [String: Any]) -> GlobalHotKey.Slot {
+        GlobalHotKey.Slot(rawValue: body["slot"] as? String ?? "") ?? .prefs
+    }
+
     private func reply(_ payload: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let text = String(data: data, encoding: .utf8) else { return }
@@ -192,20 +196,20 @@ final class PreferencesWindow: NSObject, NSWindowDelegate, WKScriptMessageHandle
             let error = LoginItem.answer(body["choice"] as? String ?? "")
             reply(["loginItem": LoginItem.enabled, "loginItemNeedsApproval": LoginItem.needsApproval, "error": error ?? NSNull()])
         case "hotKeyRecord":
-            GlobalHotKey.record { [weak self] error in
-                self?.reply(["hotKeys": GlobalHotKey.state(), "hotKeyError": error ?? NSNull()])
+            GlobalHotKey.record(hotKeySlot(body)) { [weak self] error in
+                self?.reply(["hotKeys": GlobalHotKey.state(), "hotKeyError": error ?? NSNull(), "hotKeySlot": self?.hotKeySlot(body).rawValue ?? "prefs"])
             }
         case "hotKeyCancel":
             GlobalHotKey.stopRecording()
             reply(["hotKeys": GlobalHotKey.state(), "hotKeyError": NSNull()])
         case "hotKeyClear":
             GlobalHotKey.stopRecording()
-            _ = GlobalHotKey.set(nil)
+            _ = GlobalHotKey.set(hotKeySlot(body), nil)
             reply(["hotKeys": GlobalHotKey.state(), "hotKeyError": NSNull()])
         case "hotKeyEnabled":
             GlobalHotKey.stopRecording()
-            let error = GlobalHotKey.setEnabled(body["on"] as? Bool ?? false)
-            reply(["hotKeys": GlobalHotKey.state(), "hotKeyError": error ?? NSNull()])
+            let error = GlobalHotKey.setEnabled(hotKeySlot(body), body["on"] as? Bool ?? false)
+            reply(["hotKeys": GlobalHotKey.state(), "hotKeyError": error ?? NSNull(), "hotKeySlot": hotKeySlot(body).rawValue])
         case "openLoginItemSettings":
             SMAppService.openSystemSettingsLoginItems()
         case "copy":

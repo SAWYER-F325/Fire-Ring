@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { follow, forgetOthers, parseWhole } from './log-follow.mjs';
 
 const HOME = os.homedir();
 const CODEX_ROOT = process.env.CODEX_HOME ? path.join(process.env.CODEX_HOME, 'sessions') : path.join(HOME, '.codex', 'sessions');
@@ -101,10 +102,6 @@ function settle(session, mtime) {
 
 const shellQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
 
-// Parsed files are cached by (mtime, size): these logs grow while an agent runs,
-// so an unchanged file never needs reading twice.
-const cache = new Map();
-
 function walk(dir, out = [], depth = 0) {
   if (depth > 4) return out;
   let entries;
@@ -189,75 +186,85 @@ export async function primeCodexTitles() {
   await codexThreadNames();
 }
 
-export function parseCodex(file) {
-  const raw = fs.readFileSync(file, 'utf8');
-  const lines = raw.split('\n');
-  let meta = null;
-  let title = '';
-  let lastStart = -1;
-  let lastComplete = -1;
-  let lastAborted = -1;
-  let updatedAt = 0;
-  // Waiting on the person: a question sent with request_user_input (the async
-  // form ends the turn and leaves the question on screen), or an approval
-  // request still unanswered. Positions are line numbers, so "later" is plain.
-  let position = 0;
-  let askedAt = -1;
-  let lastUserAt = -1;
-  let pendingApproval = null;
+const CODEX = {
+  name: 'codex',
+  start: () => ({
+    meta: null,
+    title: '',
+    lastStart: -1,
+    lastComplete: -1,
+    lastAborted: -1,
+    updatedAt: 0,
+    // Waiting on the person: a question sent with request_user_input (the async
+    // form ends the turn and leaves the question on screen), or an approval
+    // request still unanswered. Positions are line numbers, so "later" is plain.
+    position: 0,
+    askedAt: -1,
+    lastUserAt: -1,
+    pendingApproval: null,
+  }),
+  line: codexLine,
+  result: codexResult,
+};
 
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    position += 1;
-    let record;
-    try {
-      record = JSON.parse(line);
-    } catch {
-      continue;
+export function parseCodex(file) {
+  return parseWhole(CODEX, file);
+}
+
+function codexLine(s, line) {
+  if (!line.trim()) return;
+  s.position += 1;
+  let record;
+  try {
+    record = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (record.timestamp) {
+    const at = Date.parse(record.timestamp);
+    if (Number.isFinite(at) && at > s.updatedAt) s.updatedAt = at;
+  }
+  // A subagent forked with the parent's history repeats the parent's
+  // session_meta right after its own; the first one says whose log this is.
+  if (record.type === 'session_meta' && record.payload) {
+    if (!s.meta) s.meta = record.payload;
+    return;
+  }
+  if (record.type === 'event_msg' && record.payload) {
+    const kind = record.payload.type;
+    const ordinal = typeof record.ordinal === 'number' ? record.ordinal : 0;
+    if (kind === 'task_started') {
+      s.lastStart = Math.max(s.lastStart, ordinal);
+      if (s.askedAt >= 0) s.lastUserAt = s.position;   // a new turn means the conversation moved on
     }
-    if (record.timestamp) {
-      const at = Date.parse(record.timestamp);
-      if (Number.isFinite(at) && at > updatedAt) updatedAt = at;
-    }
-    // A subagent forked with the parent's history repeats the parent's
-    // session_meta right after its own; the first one says whose log this is.
-    if (record.type === 'session_meta' && record.payload) {
-      if (!meta) meta = record.payload;
-      continue;
-    }
-    if (record.type === 'event_msg' && record.payload) {
-      const kind = record.payload.type;
-      const ordinal = typeof record.ordinal === 'number' ? record.ordinal : 0;
-      if (kind === 'task_started') {
-        lastStart = Math.max(lastStart, ordinal);
-        if (askedAt >= 0) lastUserAt = position;   // a new turn means the conversation moved on
-      }
-      if (kind === 'task_complete') lastComplete = Math.max(lastComplete, ordinal);
-      if (kind === 'turn_aborted') lastAborted = Math.max(lastAborted, ordinal);
-      if (typeof kind === 'string' && kind.endsWith('approval_request')) pendingApproval = record.payload.call_id || kind;
-      if (kind === 'task_complete' || kind === 'turn_aborted') pendingApproval = null;
-      continue;
-    }
-    if (record.type === 'response_item' && record.payload) {
-      const item = record.payload;
-      if (item.type === 'function_call' && String(item.name || '').startsWith('request_user_input')) askedAt = position;
-      // The synchronous form returns the answer itself; the async one only says it was sent.
-      if (item.type === 'function_call_output' && askedAt > lastUserAt && !String(item.output || '').includes('"accepted"')) lastUserAt = position;
-      if (item.type === 'function_call_output' && pendingApproval && item.call_id === pendingApproval) pendingApproval = null;
-      // Any later message from the person answers it, including the reply
-      // Codex records when an option is picked (<send_user_message_question_reply>).
-      if (item.type === 'message' && item.role === 'user' && textOf(item.content).trim()) lastUserAt = position;
-    }
-    if (!title && record.type === 'response_item' && record.payload && record.payload.type === 'message') {
-      if (record.payload.role === 'user') {
-        const text = textOf(record.payload.content).replace(/\s+/g, ' ').trim();
-        if (text && !text.startsWith('<') && !text.startsWith('You are')) {
-          title = text.replace(/[#*`>\-]+\s?/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
-        }
+    if (kind === 'task_complete') s.lastComplete = Math.max(s.lastComplete, ordinal);
+    if (kind === 'turn_aborted') s.lastAborted = Math.max(s.lastAborted, ordinal);
+    if (typeof kind === 'string' && kind.endsWith('approval_request')) s.pendingApproval = record.payload.call_id || kind;
+    if (kind === 'task_complete' || kind === 'turn_aborted') s.pendingApproval = null;
+    return;
+  }
+  if (record.type === 'response_item' && record.payload) {
+    const item = record.payload;
+    if (item.type === 'function_call' && String(item.name || '').startsWith('request_user_input')) s.askedAt = s.position;
+    // The synchronous form returns the answer itself; the async one only says it was sent.
+    if (item.type === 'function_call_output' && s.askedAt > s.lastUserAt && !String(item.output || '').includes('"accepted"')) s.lastUserAt = s.position;
+    if (item.type === 'function_call_output' && s.pendingApproval && item.call_id === s.pendingApproval) s.pendingApproval = null;
+    // Any later message from the person answers it, including the reply
+    // Codex records when an option is picked (<send_user_message_question_reply>).
+    if (item.type === 'message' && item.role === 'user' && textOf(item.content).trim()) s.lastUserAt = s.position;
+  }
+  if (!s.title && record.type === 'response_item' && record.payload && record.payload.type === 'message') {
+    if (record.payload.role === 'user') {
+      const text = textOf(record.payload.content).replace(/\s+/g, ' ').trim();
+      if (text && !text.startsWith('<') && !text.startsWith('You are')) {
+        s.title = text.replace(/[#*`>\-]+\s?/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
       }
     }
   }
+}
 
+function codexResult(s, file) {
+  const { meta, title, lastStart, lastComplete, lastAborted, updatedAt, askedAt, lastUserAt, pendingApproval } = s;
   if (!meta) return null;
   // Codex runs internal review/subagent threads through the same log format;
   // they are not conversations the user started.
@@ -326,20 +333,10 @@ function codexReadState() {
 export function readCodexSessions() {
   const out = [];
   const names = codexTitleCache.map;
-  for (const { file, mtime, size } of recentFiles(CODEX_ROOT)) {
-    const key = 'codex:' + file;
-    const hit = cache.get(key);
-    let session;
-    if (hit && hit.mtime === mtime && hit.size === size) {
-      session = hit.session;
-    } else {
-      try {
-        session = parseCodex(file);
-      } catch {
-        session = null;
-      }
-      cache.set(key, { mtime, size, session });
-    }
+  const files = recentFiles(CODEX_ROOT);
+  forgetOthers(CODEX, files);
+  for (const { file, mtime, size } of files) {
+    let session = follow(CODEX, file, mtime, size);
     if (!session) continue;
     const known = names.get(session.id);
     if (known && known.source && String(known.source).startsWith('guardian')) continue;
@@ -368,96 +365,110 @@ const ASKS_USER = new Set(['AskUserQuestion', 'ExitPlanMode']);
 // The desktop app's end-of-turn box; `blocked` marks the session as waiting on them.
 const WRAP_UP = 'mcp__ccd_turn__wrap_up';
 
+const CLAUDE = {
+  name: 'claude',
+  start: () => ({
+    lines: 0,
+    sessionId: '',
+    cwd: '',
+    title: '',
+    customTitle: '',
+    entrypoint: '',
+    turn: 'closed', // open | closed | interrupted
+    updatedAt: 0,
+    limitedUntil: 0, // a usage limit refused the last request until then
+    pendingAsk: null, // a question or plan approval nobody has answered yet
+    blockedOnUser: false, // the turn ended asking for a decision
+    background: new Map(), // background task id -> when it started, until reported done
+    backgroundCalls: new Map(), // tool call id -> when it asked to run in the background
+  }),
+  line: claudeLine,
+  result: claudeResult,
+};
+
 export function parseClaude(file) {
-  const raw = fs.readFileSync(file, 'utf8');
-  const lines = raw.split('\n').filter((line) => line.trim());
-  if (lines.length === 0) return null;
+  return parseWhole(CLAUDE, file);
+}
 
-  let sessionId = path.basename(file, '.jsonl');
-  let cwd = '';
-  let title = '';
-  let customTitle = '';
-  let entrypoint = '';
-  let turn = 'closed'; // open | closed | interrupted
-  let updatedAt = 0;
-  let limitedUntil = 0; // a usage limit refused the last request until then
-  let pendingAsk = null; // a question or plan approval nobody has answered yet
-  let blockedOnUser = false; // the turn ended asking for a decision
-  const background = new Map(); // background task id -> when it started, until reported done
-  const backgroundCalls = new Map(); // tool call id -> when it asked to run in the background
-
-  for (const line of lines) {
-    // A finished background task is reported by a <task-notification>, written
-    // as a user message, a queued command or a queue entry depending on timing.
-    if (line.includes('task-notification')) {
-      for (const note of line.matchAll(/<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]+)<\/task-id>/g)) background.delete(note[1]);
-    }
-    let record;
-    try {
-      record = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (record.sessionId) sessionId = record.sessionId;
-    if (record.cwd) cwd = record.cwd;
-    if (record.timestamp) {
-      const at = Date.parse(record.timestamp);
-      if (Number.isFinite(at) && at > updatedAt) updatedAt = at;
-    }
-    if (record.entrypoint) entrypoint = record.entrypoint;
-    if (record.type === 'custom-title' && record.customTitle) customTitle = record.customTitle;
-    if (record.isSidechain || !record.message) continue;
-
-    // Transcripts carry many bookkeeping records (attachments, snapshots,
-    // titles). Only user and assistant messages move the turn.
-    if (record.type === 'assistant' && record.isApiErrorMessage) {
-      // An API error (a usage limit above all) ends the turn without finishing it.
-      const limit = record.apiErrorParams && record.apiErrorParams.rate_limit_info;
-      if (limit && limit.status === 'rejected') limitedUntil = (Number(limit.resetsAt) || 0) * 1000;
-      turn = 'interrupted';
-    } else if (record.type === 'assistant') {
-      limitedUntil = 0;
-      // A new turn after the one that asked: whoever started it (you, or a
-      // message from another Claude session), the question is no longer open.
-      if (turn === 'closed') blockedOnUser = false;
-      const content = Array.isArray(record.message.content) ? record.message.content : [];
-      for (const part of content) {
-        if (!part || part.type !== 'tool_use') continue;
-        if (part.name === 'TaskStop' && part.input && part.input.task_id) background.delete(String(part.input.task_id));
-        if (part.input && part.input.run_in_background === true && !STAYS_UP.test(String(part.input.command || ''))) {
-          backgroundCalls.set(part.id, Date.parse(record.timestamp) || Date.now());
-        }
-        if (ASKS_USER.has(part.name)) pendingAsk = part.id;
-        if (part.name === WRAP_UP && part.input && part.input.blocked === true) blockedOnUser = true;
-      }
-      const stop = record.message.stop_reason;
-      const moreToCome = stop === 'tool_use' || stop === 'pause_turn'
-        || content.some((part) => part && part.type === 'tool_use');
-      turn = moreToCome ? 'open' : 'closed';
-    } else if (record.type === 'user' && !record.isMeta) {
-      const parts = Array.isArray(record.message.content) ? record.message.content : [];
-      const results = parts.filter((part) => part && part.type === 'tool_result');
-      if (pendingAsk && results.some((part) => part.tool_use_id === pendingAsk)) pendingAsk = null;
-      // "Command running in background with ID: x" starts one; a
-      // <task-notification> carrying <task-id>x</task-id> reports it finished.
-      // Only a call that asked to run in the background starts one, not any
-      // output that happens to quote the message.
-      for (const part of results) {
-        if (!backgroundCalls.has(part.tool_use_id)) continue;
-        const started = textOf(part.content).match(/running in background with ID: ([A-Za-z0-9_-]+)/);
-        if (started) background.set(started[1], backgroundCalls.get(part.tool_use_id));
-      }
-      if (!results.length) blockedOnUser = false;   // a new message from the person is their answer
-      const text = textOf(record.message.content).replace(/\s+/g, ' ').trim();
-      if (text.startsWith('[Request interrupted')) {
-        turn = 'interrupted';
-      } else if (!text.startsWith('<command-') && !text.startsWith('<local-command')) {
-        // Local slash commands write a user record but never start a turn.
-        turn = 'open';
-      }
-      if (!title && text && !text.startsWith('<')) title = text.slice(0, 80);
-    }
+function claudeLine(s, line) {
+  if (!line.trim()) return;
+  s.lines += 1;
+  // A finished background task is reported by a <task-notification>, written
+  // as a user message, a queued command or a queue entry depending on timing.
+  if (line.includes('task-notification')) {
+    for (const note of line.matchAll(/<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]+)<\/task-id>/g)) s.background.delete(note[1]);
   }
+  let record;
+  try {
+    record = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (record.sessionId) s.sessionId = record.sessionId;
+  if (record.cwd) s.cwd = record.cwd;
+  if (record.timestamp) {
+    const at = Date.parse(record.timestamp);
+    if (Number.isFinite(at) && at > s.updatedAt) s.updatedAt = at;
+  }
+  if (record.entrypoint) s.entrypoint = record.entrypoint;
+  if (record.type === 'custom-title' && record.customTitle) s.customTitle = record.customTitle;
+  if (record.isSidechain || !record.message) return;
+
+  // Transcripts carry many bookkeeping records (attachments, snapshots,
+  // titles). Only user and assistant messages move the turn.
+  if (record.type === 'assistant' && record.isApiErrorMessage) {
+    // An API error (a usage limit above all) ends the turn without finishing it.
+    const limit = record.apiErrorParams && record.apiErrorParams.rate_limit_info;
+    if (limit && limit.status === 'rejected') s.limitedUntil = (Number(limit.resetsAt) || 0) * 1000;
+    s.turn = 'interrupted';
+  } else if (record.type === 'assistant') {
+    s.limitedUntil = 0;
+    // A new turn after the one that asked: whoever started it (you, or a
+    // message from another Claude session), the question is no longer open.
+    if (s.turn === 'closed') s.blockedOnUser = false;
+    const content = Array.isArray(record.message.content) ? record.message.content : [];
+    for (const part of content) {
+      if (!part || part.type !== 'tool_use') continue;
+      if (part.name === 'TaskStop' && part.input && part.input.task_id) s.background.delete(String(part.input.task_id));
+      if (part.input && part.input.run_in_background === true && !STAYS_UP.test(String(part.input.command || ''))) {
+        s.backgroundCalls.set(part.id, Date.parse(record.timestamp) || Date.now());
+      }
+      if (ASKS_USER.has(part.name)) s.pendingAsk = part.id;
+      if (part.name === WRAP_UP && part.input && part.input.blocked === true) s.blockedOnUser = true;
+    }
+    const stop = record.message.stop_reason;
+    const moreToCome = stop === 'tool_use' || stop === 'pause_turn'
+      || content.some((part) => part && part.type === 'tool_use');
+    s.turn = moreToCome ? 'open' : 'closed';
+  } else if (record.type === 'user' && !record.isMeta) {
+    const parts = Array.isArray(record.message.content) ? record.message.content : [];
+    const results = parts.filter((part) => part && part.type === 'tool_result');
+    if (s.pendingAsk && results.some((part) => part.tool_use_id === s.pendingAsk)) s.pendingAsk = null;
+    // "Command running in background with ID: x" starts one; a
+    // <task-notification> carrying <task-id>x</task-id> reports it finished.
+    // Only a call that asked to run in the background starts one, not any
+    // output that happens to quote the message.
+    for (const part of results) {
+      if (!s.backgroundCalls.has(part.tool_use_id)) continue;
+      const started = textOf(part.content).match(/running in background with ID: ([A-Za-z0-9_-]+)/);
+      if (started) s.background.set(started[1], s.backgroundCalls.get(part.tool_use_id));
+    }
+    if (!results.length) s.blockedOnUser = false;   // a new message from the person is their answer
+    const text = textOf(record.message.content).replace(/\s+/g, ' ').trim();
+    if (text.startsWith('[Request interrupted')) {
+      s.turn = 'interrupted';
+    } else if (!text.startsWith('<command-') && !text.startsWith('<local-command')) {
+      // Local slash commands write a user record but never start a turn.
+      s.turn = 'open';
+    }
+    if (!s.title && text && !text.startsWith('<')) s.title = text.slice(0, 80);
+  }
+}
+
+function claudeResult(s, file) {
+  if (s.lines === 0) return null;
+  const { cwd, title, customTitle, entrypoint, turn, updatedAt, limitedUntil, pendingAsk, blockedOnUser, background } = s;
+  const sessionId = s.sessionId || path.basename(file, '.jsonl');
 
   const open = entrypoint === 'claude-desktop'
     ? { kind: 'app', value: CLAUDE_DESKTOP_BUNDLE }
@@ -490,20 +501,10 @@ export function parseClaude(file) {
 
 export function readClaudeSessions() {
   const out = [];
-  for (const { file, mtime, size } of recentFiles(CLAUDE_ROOT)) {
-    const key = 'claude:' + file;
-    const hit = cache.get(key);
-    let session;
-    if (hit && hit.mtime === mtime && hit.size === size) {
-      session = hit.session;
-    } else {
-      try {
-        session = parseClaude(file);
-      } catch {
-        session = null;
-      }
-      cache.set(key, { mtime, size, session });
-    }
+  const files = recentFiles(CLAUDE_ROOT);
+  forgetOthers(CLAUDE, files);
+  for (const { file, mtime, size } of files) {
+    const session = follow(CLAUDE, file, mtime, size);
     if (!session) continue;
     out.push({ ...linkToDesktop(settle(session, mtime)), updatedAt: session.updatedAt || mtime });
   }

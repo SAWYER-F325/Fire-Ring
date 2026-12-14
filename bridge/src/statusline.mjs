@@ -64,6 +64,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch {
     /* the status line must still render */
   }
-  const parts = [windowText('5 小时', limits.five_hour), windowText('本周', limits.seven_day)].filter(Boolean);
+  const parts = [windowText('5 小时', limits.five_hour), windowText('每周', limits.seven_day)].filter(Boolean);
   process.stdout.write(parts.length ? 'Fire Ring · ' + parts.join(' · ') : 'Fire Ring');
 }
