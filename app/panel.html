@@ -126,6 +126,9 @@
   .brand svg { display: block; flex: 0 0 auto; filter: drop-shadow(0 0 6px rgba(255,122,43,.45)); }
   .wordmark { font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: .01em; background: var(--word); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .tabs { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+  .tabs.four { grid-template-columns: repeat(4, 1fr); }
+  .tabs.four .tab { padding-left: 8px; padding-right: 4px; }
+  .tab[hidden] { display: none; }
   .thumb {
     position: absolute; top: 0; left: 0; height: 100%; border-radius: 14px;
     background: var(--thumb);
@@ -144,7 +147,7 @@
   .num { font-size: 24px; line-height: 30px; font-weight: 500; font-variant-numeric: tabular-nums; }
   .statLabel { display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 16px; }
   .statLabel svg { display: block; }
-  .waiting { color: var(--waiting); } .finished { color: var(--copper); } .running { color: var(--running); }
+  .waiting { color: var(--waiting); } .finished { color: var(--copper); } .running { color: var(--running); } .stopped { color: var(--ink-2); }
 
   section { border-top: 1px solid var(--line); padding: 10px 0; }
   section:last-child { padding-bottom: 2px; }
@@ -274,6 +277,13 @@
   .bar i.warn { background: #ffb02e; }
   .bar i.low { background: var(--waiting); }
   .note { font-size: 11px; line-height: 16px; color: var(--ink-2); }
+  .resume {
+    flex: 0 0 auto; margin-right: 22px; height: 22px; padding: 0 9px; border: 0; border-radius: 11px;
+    font: inherit; font-size: 11px; color: var(--ink); background: rgba(var(--tint),.12);
+  }
+  .resume:hover { background: rgba(var(--tint),.2); }
+  .modelGroup { font-size: 11px; line-height: 16px; color: var(--ink-2); margin-top: 4px; }
+  .usedUp { color: var(--waiting); }
   .led { width: 6px; height: 6px; border-radius: 50%; background: rgba(var(--tint),.25); flex: 0 0 auto; transition: background-color 420ms var(--liquid); }
   .led.on { background: var(--copper); }
 
@@ -479,6 +489,7 @@
     <button class="tab" data-tab="waiting" role="tab"><span class="num" id="nWaiting">0</span><span class="statLabel waiting" id="lWaiting"></span></button>
     <button class="tab" data-tab="running" role="tab"><span class="num" id="nRunning">0</span><span class="statLabel running" id="lRunning"></span></button>
     <button class="tab" data-tab="finished" role="tab"><span class="num" id="nFinished">0</span><span class="statLabel finished" id="lFinished"></span></button>
+    <button class="tab" data-tab="stopped" role="tab" hidden><span class="num" id="nStopped">0</span><span class="statLabel stopped" id="lStopped"></span></button>
   </div>
   <section class="rise listWrap">
     <div id="items" role="tabpanel"></div>
@@ -521,15 +532,16 @@
   const ENDPOINT = 'http://127.0.0.1:47821';
   const RETRY_MS = 1500;
   const LISTEN_TIMEOUT_MS = 35000;
-  const TAB_ORDER = ['waiting', 'running', 'finished'];
+  const TAB_ORDER = ['waiting', 'running', 'finished', 'stopped'];
   const ROW_HEIGHT = 44;
   const MAX_VISIBLE_ROWS = 4;
   const ROOM_BELOW = 12;  // a little air under a short list
   const EMPTY_HEIGHT = 64;
   const CLEAR_ALL_HEIGHT = 40;
-  const EMPTY = { waiting: '没有在等你的任务', running: '没有正在跑的任务', finished: '还没有完成的任务' };
+  const EMPTY = { waiting: '没有在等你的任务', running: '没有正在跑的任务', stopped: '没有停在半路的任务', finished: '还没有完成的任务' };
   const FLAME = 'M12 2c1 3.6 6.5 6.2 6.5 12.2a6.5 6.5 0 0 1-13 0c0-2.6 1.3-4.6 2.9-5.9.3 1.7 1.1 2.8 2.3 3.3C10.5 8.3 10.7 5 12 2z';
   const CHECK = 'M5 12.5l4.5 4.5L19 7.5';
+  const PAUSE = 'M8.5 6v12M15.5 6v12';
   const SOURCES = [
     ['claude', 'Claude'], ['codex', 'Codex'], ['dsh', 'DeepSeek'],
     ['antigravity', 'Antigravity'], ['cursor', 'Cursor'], ['grok', 'Grok'],
@@ -542,6 +554,7 @@
 
   $('lWaiting').innerHTML = svg(FLAME, 12, solid) + '等你';
   $('lRunning').innerHTML = svg(FLAME, 12, line(2.4)) + '在跑';
+  $('lStopped').innerHTML = svg(PAUSE, 12, line(3)) + '待续';
   $('lFinished').innerHTML = svg(CHECK, 12, line(2.6)) + '完成';
 
   let sessions = [];
@@ -574,7 +587,19 @@
   const of = (status) => sessions.filter((s) => s.status === status)
     .sort((a, b) => (status === 'finished' ? b.finishedAt - a.finishedAt : b.updatedAt - a.updatedAt));
 
+  // 待续：停在半路的原因，额度用尽的写几点能接着跑
+  function stopText(s) {
+    if (!s.stop || s.stop.reason !== 'limit') return '出错停下了';
+    if (!s.stop.resetsAt) return '额度用尽了';
+    if (s.stop.resetsAt <= Date.now()) return s.resume ? '额度已重置' : '额度已重置，可以接着跑';
+    const at = new Date(s.stop.resetsAt);
+    const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+    const day = days <= 0 ? '' : days === 1 ? '明天 ' : '周' + '日一二三四五六'[at.getDay()] + ' ';
+    return '额度用尽 · ' + day + String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') + ' 重置';
+  }
+
   function when(s) {
+    if (s.status === 'stopped') return stopText(s);
     if (s.status === 'running' && s.backgroundOnly) return '后台运行';
     if (s.status === 'finished') return s.finishedAt ? ago(s.finishedAt) : '';
     if (s.status === 'waiting') return s.updatedAt ? waited(s.updatedAt) : '';
@@ -584,6 +609,7 @@
   function itemIcon(status) {
     if (status === 'waiting') return svg(FLAME, 16, solid);
     if (status === 'finished') return svg(CHECK, 15, line(2.4));
+    if (status === 'stopped') return svg(PAUSE, 15, line(2.8));
     return svg(FLAME, 16, line(2) + ' class="flicker"');
   }
 
@@ -631,15 +657,16 @@
     const rows = of(tab);
     const html = rows.length
       ? rows.map((s) =>
-        '<div class="item' + (s.status === 'finished' ? ' clearable' : '') + '" data-id="' + esc(s.id) + '">' +
+        '<div class="item' + (s.status === 'finished' || s.status === 'stopped' ? ' clearable' : '') + '" data-status="' + s.status + '" data-id="' + esc(s.id) + '">' +
         '<div class="itemBody burnable"><span class="' + s.status + '">' + itemIcon(s.status) + '</span>' +
         '<div class="text"><div class="title">' + esc(label(s)) + '</div>' +
-        '<div class="meta">' + esc([s.providerName, projectName(s), when(s)].filter(Boolean).join(' · ')) + '</div></div>' +
-        (s.status === 'finished' || s.status === 'waiting'
-          ? '<button class="itemClear" data-act="clear" aria-label="' + (s.status === 'waiting' ? '清除这条等你' : '清除这条完成') + '"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>'
+        '<div class="meta">' + esc([s.providerName, s.status === 'stopped' ? '' : projectName(s), when(s)].filter(Boolean).join(' · ')) + '</div></div>' +
+        (s.resume ? '<button class="resume" data-act="resume" title="打开对话并填好「继续」，由你发送">接着跑</button>' : '') +
+        (s.status !== 'running'
+          ? '<button class="itemClear" data-act="clear" aria-label="' + ({ waiting: '清除这条等你', stopped: '清除这条待续' }[s.status] || '清除这条完成') + '"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>'
           : '<svg class="go" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>') +
         '</div></div>').join('') +
-        (tab === 'finished' ? '<button class="clearAllRow" data-act="clearAll">' + svg(FLAME, 13, solid) + '全部清除</button>' : '')
+        (tab === 'finished' || tab === 'stopped' ? '<button class="clearAllRow" data-act="clearAll">' + svg(FLAME, 13, solid) + '全部清除</button>' : '')
       : connectedCount() === 0
         ? '<div class="empty connectHint">还没有连接任何工具<button class="footBtn" data-act="connect">去连接</button></div>'
         : '<div class="empty">' + EMPTY[tab] + '</div>';
@@ -652,7 +679,7 @@
   function itemsHeight() {
     const count = of(tab).length;
     if (!count) return EMPTY_HEIGHT;
-    if (tab === 'finished') return Math.min(count, MAX_VISIBLE_ROWS) * ROW_HEIGHT + CLEAR_ALL_HEIGHT;
+    if (tab === 'finished' || tab === 'stopped') return Math.min(count, MAX_VISIBLE_ROWS) * ROW_HEIGHT + CLEAR_ALL_HEIGHT;
     return count >= MAX_VISIBLE_ROWS ? MAX_VISIBLE_ROWS * ROW_HEIGHT : count * ROW_HEIGHT + ROOM_BELOW;
   }
 
@@ -723,7 +750,7 @@
     offline: '已断网，不查询（可在「设置 → 网络」恢复）',
     no_key: '还没填 API Key，<a class="toPrefs" data-prefs="connect">去设置里填（有步骤）</a>',
     bad_key: 'API Key 用不了，<a class="toPrefs" data-prefs="connect">去设置里重新填</a>',
-    limits_only: '还没用完。用完时这里会显示几点重置',
+    limits_only: '还没用尽。用尽时这里会显示几点重置',
     unknown: '暂时没有用量记录，用过之后会显示',
     rate_limited: '查询过于频繁，稍后会自动重试',
   };
@@ -748,6 +775,16 @@
     return '<div class="meter"><span>' + WINDOW_LABEL[w.kind] + '</span>' +
       '<span class="bar"><i class="' + level.trim() + '" style="width:' + w.leftPercent + '%"></i></span>' +
       '<span class="meterText">剩 <b>' + Math.round(w.leftPercent) + '%</b>' + (when ? ' · ' + when : '') + '</span></div>';
+  }
+
+  // Antigravity 按模型分组算额度：没动过的那组先收起来，展开详细用量时都列出。
+  function metersHtml(q) {
+    const groups = [...new Set(q.windows.map((w) => w.group))];
+    if (groups.length < 2) return q.windows.map(meterHtml).join('');
+    const of = (g) => q.windows.filter((w) => w.group === g);
+    const used = groups.filter((g) => of(g).some((w) => w.leftPercent < 100));
+    return (used.length ? used : groups.slice(0, 1)).map((g) =>
+      '<div class="modelGroup">' + esc(of(g)[0].groupName) + '</div>' + of(g).map(meterHtml).join('')).join('');
   }
 
   // Claude and Codex have time-window limits; DeepSeek bills per token, so it
@@ -787,6 +824,7 @@
       const tok = u.today.totalTokens ? ' · ' + fmtLocalTokens(u.today.totalTokens) : '';
       rows.push('<div class="meter"><span>今日</span><span class="meterText left"><b>' + u.today.messages + ' ' + unit + '</b>' + tok + '</span></div>');
     }
+    if (q.limitsFailed) rows.push('<div class="note">' + (q.limitsFailed === 'offline' ? '已断网，没有查剩余额度' : '剩余额度这次没查到，会自动重试') + '</div>');
     return rows.join('') || '<div class="note">已连接，有新对话后自动统计本机用量</div>';
   }
   function usageDetailsHtml(q) {
@@ -807,7 +845,7 @@
       html += detailPair('今日累计', u.today.messages + ' ' + unit, sub);
     }
     if (u && u.model) html += detailPair('最近模型', esc(u.model));
-    if (q.observedAt) html += '<div class="note">数据' + ageText(q.observedAt) + '更新 · 只读本机记录</div>';
+    if (q.observedAt) html += '<div class="note">数据' + ageText(q.observedAt) + '更新 · 只读本机记录' + (q.missingTool ? '。装了 Antigravity 命令行（agy）才能看到剩余额度' : '') + '</div>';
     return '<div class="details">' + html + '</div>';
   }
   const money = (currency, n) => (currency === 'CNY' ? '¥' : currency === 'USD' ? '$' : currency + ' ') + Number(n).toFixed(2);
@@ -856,17 +894,17 @@
     (sub ? '<div class="detailSub">' + sub + '</div>' : '') + '</div>';
   const shortDate = (ms) => { const d = new Date(ms); return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日'; };
   const CHEVRON = '<svg class="chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-  // Claude 的额度只在本机读：Claude Code 状态栏给的数，或对话里「额度用完」的提示。
+  // Claude 的额度只在本机读：Claude Code 状态栏给的数，或对话里「额度用尽」的提示。
   const sourceOf = (q) => q.id === 'claude'
     ? (q.source === 'statusline' ? '来自 Claude Code 状态栏' : '来自对话里的额度提示')
-    : (SOURCE_OF[q.id] || '');
+    : q.source === 'cli' ? '由 Antigravity 命令行查询' : (SOURCE_OF[q.id] || '');
   const SOURCE_OF = {
     codex: '来自 Codex 最近一次回复',
     antigravity: '来自 Antigravity 本机记录',
     cursor: '来自 Cursor 本机记录',
     grok: '来自 Grok 桌面版与命令行本机记录',
   };
-  const STALE_NOTE = { rate_limited: '查询过于频繁，暂时沿用', error: '这次没查到，暂时沿用' };
+  const STALE_NOTE = { egress_down: '网络连不上，暂时沿用', offline: '已断网，暂时沿用', rate_limited: '查询过于频繁，暂时沿用', error: '这次没查到，暂时沿用' };
   let expanded = null;   // the platform whose details are open
 
   function untilText(ms) {
@@ -891,7 +929,7 @@
 
   // Everything known about one platform's limits, with where it came from.
   function detailsHtml(q) {
-    let html = q.windows.map((w) => detailRow(WINDOW_LABEL[w.kind], w)).join('');
+    let html = q.windows.map((w) => detailRow((w.groupShort ? esc(w.groupShort) + ' ' : '') + WINDOW_LABEL[w.kind], w)).join('');
     for (const e of q.extras || []) html += detailRow(e.label, e);
     if (q.extraUsage && q.extraUsage.usedPercent !== null) {
       html += '<div class="detail"><div class="detailHead"><span>额外用量</span><span>本月已用 <b>' + Math.round(q.extraUsage.usedPercent) + '%</b></span></div></div>';
@@ -993,20 +1031,24 @@
           body = balanceHtml(q);
           if (expanded === id) body += balanceDetailsHtml(q);
         } else if (q && q.windows.length) {
-          body = q.windows.map(meterHtml).join('');
+          body = metersHtml(q);
           if (q.stale) body += '<div class="note">' + (STALE_NOTE[q.stale] || '暂时沿用') + ' ' + ageText(q.observedAt) + '的额度，会自动重试</div>';
           else if (id === 'codex' && q.observedAt && Date.now() - q.observedAt > STALE_MS) body += '<div class="note">额度来自 ' + ageText(q.observedAt) + '的最后一次使用</div>';
           if (expanded === id) body += detailsHtml(q);
         } else if (q && q.kind === 'usage' && q.state === 'ok') {
           body = usageHtml(q);
           if (expanded === id) body += usageDetailsHtml(q);
-        } else if (q) {
+        } else if (q && !q.usedUp) {
           const detail = q.state === 'egress_down' && q.detail ? '（' + esc(q.detail) + '）' : '';
           body = '<div class="note">' + (QUOTA_NOTE[q.state] || '暂时读不到额度') + detail + '</div>';
         }
+        const usedUp = q && q.usedUp;
+        const state = usedUp
+          ? '<span class="usedUp">' + (q.kind === 'balance' ? '余额用尽' : (usedUp.group ? esc(usedUp.group) + ' ' : '') + '额度用尽' + (usedUp.resetsAt ? '，' + resetText(usedUp.resetsAt) : '')) + '</span>'
+          : '<span class="led' + (mine.length ? ' on' : '') + '"></span>' + text;
         const canOpen = Boolean(q && (q.windows.length || (q.kind === 'balance' && (q.balances || []).length) || (q.kind === 'usage' && q.state === 'ok')));
         return '<div class="provider' + (expanded === id ? ' open' : '') + '" role="button" aria-expanded="' + (expanded === id) + '" data-provider="' + id + '"' + (canOpen ? ' title="展开详细用量"' : '') + '><div class="providerHead"><span>' + name + '</span>' +
-          '<span class="state"><span class="led' + (mine.length ? ' on' : '') + '"></span>' + text + (canOpen ? CHEVRON : '') + '</span></div>' + body + '</div>';
+          '<span class="state">' + state + (canOpen ? CHEVRON : '') + '</span></div>' + body + '</div>';
       }).join('')
       : (customizing ? '' : '<div class="note">还没选要显示的额度，点右上角「自定义」</div>');
     if (html !== lastQuota) { lastQuota = html; $('quota').innerHTML = html; }
@@ -1145,6 +1187,16 @@
     $('nWaiting').textContent = of('waiting').length;
     $('nRunning').textContent = of('running').length;
     $('nFinished').textContent = of('finished').length;
+    // 「待续」平时不占地方，有的时候才多出这一格
+    const stopped = of('stopped').length;
+    $('nStopped').textContent = stopped;
+    const tabButton = document.querySelector('.tab[data-tab="stopped"]');
+    if (!burning && tabButton.hidden === stopped > 0) {   // 烧完再收起这一格
+      tabButton.hidden = !stopped;
+      $('tabs').classList.toggle('four', stopped > 0);
+      if (!stopped && tab === 'stopped') tab = mostUrgent();
+      moveThumb();
+    }
     // The quota block first: the height sent to the app is measured from the
     // page as it will look, so opening or folding details resizes at once.
     renderQuota();
@@ -1188,7 +1240,7 @@
     if (button) selectTab(button.dataset.tab);
   });
 
-  const finishedRows = () => [...document.querySelectorAll('#items .item.clearable:not(.burning)')];
+  const clearableRows = () => [...document.querySelectorAll('#items .item.clearable:not(.burning)')];
 
   $('items').addEventListener('click', (event) => {
     const action = event.target.closest('[data-act]')?.dataset.act;
@@ -1198,9 +1250,10 @@
     }
     if (action === 'clearAll') {
       send({ kind: 'burn', scope: 'all' });   // 呼燃：一下子全部烧掉
-      api('/dismiss-finished', { method: 'POST' }).catch(() => {});
-      for (const s of sessions) if (s.status === 'finished') { s.status = 'idle'; s.finished = false; }
-      burnAway(finishedRows(), 80).then(render);
+      const status = tab;   // 完成，或待续
+      api('/dismiss-' + status, { method: 'POST' }).catch(() => {});
+      for (const s of sessions) if (s.status === status) { s.status = 'idle'; s[status] = false; }
+      burnAway(clearableRows(), 80).then(render);
       return;
     }
     if (action === 'clear') {
@@ -1218,7 +1271,8 @@
     if (!session) return;
     if (session.status === 'finished') api('/dismiss?id=' + encodeURIComponent(session.id) + '&seen=finished', { method: 'POST' }).catch(() => {});
     const kind = session.open && session.open.kind;
-    if (kind === 'url') send({ kind: 'openURL', url: session.open.value });
+    if (action === 'resume') send({ kind: 'resume', url: session.resume });
+    else if (kind === 'url') send({ kind: 'openURL', url: session.open.value });
     else if (kind === 'terminal') send({ kind: 'terminal', command: session.open.value });
     else if (kind === 'app') send({ kind: 'openApp', bundle: session.open.value });
     else {
@@ -1696,7 +1750,7 @@
         if (Array.isArray(data.quotaOrder)) quotaOrder = data.quotaOrder;
         document.documentElement.dataset.theme = data.theme || 'dark';
         // Completions cleared elsewhere burn away here too rather than vanish.
-        const gone = finishedRows().filter((row) => was.get(row.dataset.id) === 'finished'
+        const gone = clearableRows().filter((row) => was.get(row.dataset.id) === row.dataset.status
           && (sessions.find((s) => s.id === row.dataset.id)?.status ?? 'idle') === 'idle');
         if (gone.length) burnAway(gone, 80).then(render);
         render();

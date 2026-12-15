@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { latestCodexFiles } from './providers.mjs';
+import { isUsageLimit, latestCodexFiles, refusedWindow } from './providers.mjs';
 import { readAntigravityQuota } from './provider-antigravity.mjs';
 import { readCursorQuota } from './provider-cursor.mjs';
 import { readGrokQuota } from './provider-grok.mjs';
@@ -21,6 +21,7 @@ import { deepseekBalance } from './deepseek-balance.mjs';
 const TAIL_BYTES = 512 * 1024;
 const FILES_TO_SEARCH = 6;
 
+const WEEK_MS = 7 * 24 * 60 * 60_000;
 const WINDOW_KIND = { 300: 'five_hour', 10080: 'weekly' };
 
 function tailLines(file) {
@@ -46,7 +47,10 @@ export function readCodexQuota(now = Date.now()) {
   const key = files.map((f) => f.file + ':' + f.mtime + ':' + f.size).join('|');
   if (key && key === codexCache.key && codexCache.value) return refresh(codexCache.value, now);
 
+  // After a refusal Codex writes one more `rate_limits` with no windows in it;
+  // the last one with windows is the reading, and the refusal says it is used up.
   let found = null;
+  let refusedAt = 0;
   for (const { file } of files) {
     let lines;
     try {
@@ -55,12 +59,17 @@ export function readCodexQuota(now = Date.now()) {
       continue;
     }
     for (let i = lines.length - 1; i >= 0; i--) {
-      if (!lines[i].includes('"rate_limits"')) continue;
+      const ending = lines[i].includes('"task_complete"');
+      if (!ending && !lines[i].includes('"rate_limits"')) continue;
       try {
         const record = JSON.parse(lines[i]);
-        const limits = record.payload && record.payload.rate_limits;
-        if (!limits) continue;
         const at = Date.parse(record.timestamp) || 0;
+        if (ending && record.payload && record.payload.type === 'task_complete') {
+          if (isUsageLimit(record.payload.error)) refusedAt = Math.max(refusedAt, at);
+          continue;
+        }
+        const limits = record.payload && record.payload.rate_limits;
+        if (!limits || !(limits.primary || limits.secondary)) continue;
         if (!found || at > found.at) found = { at, limits };
         break;
       } catch {
@@ -69,7 +78,7 @@ export function readCodexQuota(now = Date.now()) {
     }
   }
 
-  const value = found ? { observedAt: found.at, limits: found.limits } : null;
+  const value = found || refusedAt ? { observedAt: Math.max(found?.at || 0, refusedAt), limits: found?.limits || {}, refusedAt: refusedAt > (found?.at || 0) ? refusedAt : 0 } : null;
   codexCache = { key, value };
   return refresh(value, now);
 }
@@ -82,7 +91,26 @@ function refresh(value, now) {
     .map((w) => windowOf(WINDOW_KIND[w.window_minutes] || (w.window_minutes <= 600 ? 'five_hour' : 'weekly'), w.used_percent, w.resets_at, now));
   const credits = value.limits.credits;
   const extraCredits = credits && (credits.has_credits || credits.unlimited) ? { unlimited: Boolean(credits.unlimited), balance: credits.balance ?? null } : null;
-  return { id: 'codex', name: 'Codex', state: 'ok', observedAt: value.observedAt, windows, credits: extraCredits };
+  // A refusal is about the fullest window (the last reading before it can be a
+  // little short of 100%) and holds until that one resets or a later reply
+  // clears it. Windows that had already reset before the refusal do not count.
+  // If none was near full, or no reading came first, nobody knows which it was:
+  // it holds until every window has reset, a week at most.
+  let refused = value.refusedAt > 0 || Boolean(value.limits.rate_limit_reached_type);
+  if (refused) {
+    const raw = ['primary', 'secondary'].map((slot) => value.limits[slot]).filter(Boolean);
+    const at = value.refusedAt || value.observedAt;
+    const full = refusedWindow(raw, at);
+    if (full) {
+      const window = windows[raw.indexOf(full)];
+      refused = !window.reset;
+      if (refused) Object.assign(window, { usedPercent: 100, leftPercent: 0 });
+    } else {
+      const valid = raw.filter((w) => w.resets_at * 1000 > at);
+      refused = now - at < WEEK_MS && !(valid.length && valid.every((w) => w.resets_at * 1000 <= now));
+    }
+  }
+  return { id: 'codex', name: 'Codex', state: 'ok', observedAt: value.observedAt, windows, credits: extraCredits, refused };
 }
 
 // Numbers Claude Code itself handed to the status line (statusline.mjs): no
@@ -196,8 +224,13 @@ export function usedUpClaudeLimits(now = Date.now()) {
  */
 export function readClaudeQuota(now = Date.now()) {
   const local = statusLineQuota(now);
-  if (local) return { id: 'claude', name: 'Claude', ...local };
   const usedUp = usedUpClaudeLimits(now);
+  if (local) {
+    // The status line only speaks for terminal sessions; a refusal anywhere is newer news.
+    const kinds = new Set(usedUp.map((l) => l.kind));
+    const windows = [...local.windows.filter((w) => !kinds.has(w.kind)), ...usedUp.map((l) => windowOf(l.kind, 100, l.resetsAt, now))];
+    return { id: 'claude', name: 'Claude', ...local, windows };
+  }
   if (usedUp.length) {
     const windows = usedUp.map((l) => windowOf(l.kind, 100, l.resetsAt, now));
     return { id: 'claude', name: 'Claude', state: 'ok', source: 'limit', observedAt: now, windows, extras: [] };
@@ -205,12 +238,55 @@ export function readClaudeQuota(now = Date.now()) {
   return { id: 'claude', name: 'Claude', state: 'limits_only', source: 'limit', windows: [] };
 }
 
+/** The limits of one tool that are used up right now: [{ kind, resetsAt (ms, or null) }]. */
+export function usedUpLimits(q) {
+  if (!q || q.state !== 'ok') return [];
+  const full = (q.windows || []).filter((w) => !w.reset && w.leftPercent <= 0).map(({ kind, resetsAt }) => ({ kind, resetsAt }));
+  if (q.id !== 'codex') return full;
+  if (q.refused) return full.length ? full : [{ kind: 'other', resetsAt: null }];
+  // With credits bought on top, Codex keeps working past a full window.
+  const credits = q.credits && (q.credits.unlimited || Number(q.credits.balance) > 0);
+  return credits ? [] : full;
+}
+
+/** For the panel: null, or used up until `resetsAt` (the latest one; null when unknown). */
+function usedUpMark(q) {
+  if (q.kind === 'balance') {
+    const empty = q.available === false || ((q.balances || []).length > 0 && q.balances.every((b) => Number(b.total) <= 0));
+    return empty ? { resetsAt: null } : null;
+  }
+  const scopes = limitScopes(q);
+  const out = scopes.map((s) => [s, usedUpLimits(s)]).filter(([, all]) => all.length);
+  if (!out.length) return null;
+  // Each group of models opens again when its last window resets; the tool is
+  // held up until the first group does. `group` names the only one used up.
+  const until = out.map(([, all]) => Math.max(...all.map((l) => l.resetsAt || 0)));
+  return { resetsAt: Math.min(...until) || null, group: out.length < scopes.length ? out.map(([s]) => s.scopeShort).join('、') : null };
+}
+
+/**
+ * Antigravity has separate limits for each group of models: one entry per
+ * group, so each runs out and recovers on its own. Other tools stay as they are.
+ */
+export function limitScopes(q) {
+  const ids = [...new Set((q.windows || []).map((w) => w.group).filter(Boolean))];
+  if (!ids.length) return [q];
+  return ids.map((scope) => {
+    const windows = q.windows.filter((w) => w.group === scope);
+    return { ...q, scope, scopeName: windows[0].groupName, scopeShort: windows[0].groupShort, windows };
+  });
+}
+
 /** Platforms with a window used up right now; their sessions cannot be running. */
 export function exhaustedProviders(now = Date.now()) {
   const out = new Set();
   // Every connected tool counts here, whether or not its limits are shown.
   for (const q of connectedQuota(now)) {
-    if (q.state === 'ok' && q.windows.some((w) => !w.reset && w.leftPercent <= 0)) out.add(q.id);
+    // Antigravity's limits are per model group; the other models may still be working.
+    // Codex and Claude Code write in each conversation when the limit stopped it, and
+    // a turn under way elsewhere can still finish, so its own record decides.
+    if (['antigravity', 'codex', 'claude'].includes(q.id)) continue;
+    if (usedUpLimits(q).length) out.add(q.id);
   }
   return out;
 }
@@ -221,12 +297,12 @@ export function readDeepSeekQuota(now = Date.now()) {
 }
 
 /** Limits of every connected tool, for Fire Ring's own use. */
-export function connectedQuota(now = Date.now()) {
+export function connectedQuota(now = Date.now(), { maxAge } = {}) {
   const { providers } = readConfig();
   return [
     providers.claude ? readClaudeQuota(now) : null,
     providers.codex ? readCodexQuota(now) : null,
-    providers.antigravity ? readAntigravityQuota(now) : null,
+    providers.antigravity ? readAntigravityQuota(now, { maxAge }) : null,
     providers.cursor ? readCursorQuota(now) : null,
     providers.grok ? readGrokQuota(now) : null,
   ].filter(Boolean);
@@ -235,9 +311,11 @@ export function connectedQuota(now = Date.now()) {
 /** The limits the menu-bar panel shows: connected tools the user chose to see, in their chosen order. */
 export function readQuota(now = Date.now()) {
   const { quota, quotaOrder = [], providers } = readConfig();
-  const shown = connectedQuota(now).filter((q) => quota[q.id] === true);
+  // The panel is open: numbers asked for over the network may be at most 2 minutes old.
+  const shown = connectedQuota(now, { maxAge: 2 * 60_000 }).filter((q) => quota[q.id] === true);
   // The balance is asked over the network only while it is shown.
   if (providers.dsh && quota.dsh) shown.push(readDeepSeekQuota(now));
+  for (const q of shown) q.usedUp = usedUpMark(q);
   const rank = new Map(quotaOrder.map((id, i) => [id, i]));
   shown.sort((a, b) => (rank.get(a.id) ?? 999) - (rank.get(b.id) ?? 999));
   return shown;

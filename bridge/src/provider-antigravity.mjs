@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { follow, forgetOthers } from './log-follow.mjs';
-import { DATA_DIR } from './config.mjs';
+import { antigravityUsage } from './antigravity-usage.mjs';
 import { windowOf } from './window.mjs';
 
 let DatabaseSync = null;
@@ -157,30 +157,9 @@ export function readAntigravitySessions(now = Date.now()) {
   return out;
 }
 
+const STALE_READING_MS = 15 * 60_000;
 const FIVE_HOUR_MS = 5 * 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
-const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60_000;
-
-function readAntigravitySnapshot(now) {
-  const file = path.join(DATA_DIR, 'antigravity-quota.json');
-  let raw;
-  try {
-    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-  const observedAt = Number(raw.observedAt || (raw.fetched_at ? raw.fetched_at * 1000 : 0)) || 0;
-  if (!observedAt || now - observedAt > SNAPSHOT_MAX_AGE_MS) return null;
-  const windows = [];
-  if (raw.five_hour && Number.isFinite(raw.five_hour.used_percentage)) {
-    windows.push(windowOf('five_hour', raw.five_hour.used_percentage, raw.five_hour.resets_at, now));
-  }
-  if (raw.seven_day && Number.isFinite(raw.seven_day.used_percentage)) {
-    windows.push(windowOf('weekly', raw.seven_day.used_percentage, raw.seven_day.resets_at, now));
-  }
-  const plan = raw.plan || raw.metadata?.['antigravity.plan'] || null;
-  return windows.length ? { observedAt, windows, plan } : null;
-}
 
 const USAGE_LOG = {
   name: 'antigravity-usage',
@@ -201,9 +180,85 @@ const USAGE_LOG = {
   result: (s) => s.entries,
 };
 
-/** Reads Antigravity real-time local token usage and optional local quota snapshot. */
-export function readAntigravityQuota(now = Date.now()) {
-  const snap = readAntigravitySnapshot(now);
+// When a quota runs out, the app and the CLI both write the refusal to their
+// own log, with how long until it resets:
+//   E1205 05:39:00.551834 … Individual quota reached. … Resets in 3h54m47s.
+// Other 429s in there are about something else and carry no "Resets in".
+const REFUSAL = /^E(\d\d)(\d\d) (\d\d):(\d\d):(\d\d).*quota reached\b.*Resets in ((?:\d+[dhms])+)/i;
+const LOG_NAME = /^cli-(\d{4})(\d\d)\d\d_\d{6}\.log$/;
+const LOG_MAX_AGE_MS = 8 * DAY_MS;   // a weekly quota can last a week
+const REFUSAL_MATCH_MS = 5 * 60_000;
+const LOGS_PER_DIR = 300;   // the CLI opens one per run
+const UNIT_MS = { d: DAY_MS, h: 60 * 60_000, m: 60_000, s: 1000 };
+const agyLogDirs = () => [
+  path.join(agyHome(), 'log'),
+  path.join(path.dirname(agyHome()), 'antigravity-cli', 'log'),
+];
+
+const REFUSAL_LOG = {
+  name: 'antigravity-refusal',
+  start: () => ({ refusals: [] }),
+  line(s, line) {
+    const m = line.includes('quota reached') && REFUSAL.exec(line);
+    if (!m) return;
+    const [, month, day, hour, minute, second, left] = m;
+    let wait = 0;
+    for (const [, n, unit] of left.matchAll(/(\d+)([dhms])/g)) wait += Number(n) * UNIT_MS[unit];
+    s.refusals = [{ month: Number(month), day: Number(day), hour: Number(hour), minute: Number(minute), second: Number(second), wait }];
+  },
+  result: (s) => s.refusals,
+};
+
+/** When the quota Antigravity last refused a request for resets (ms), or null if none is used up. */
+export function antigravityUsedUpUntil(now = Date.now()) {
+  const files = [];
+  for (const dir of agyLogDirs()) {
+    let names = [];
+    try { names = fs.readdirSync(dir).filter((n) => LOG_NAME.test(n)).sort().slice(-LOGS_PER_DIR); } catch { continue; }
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try {
+        const st = fs.statSync(file);
+        if (now - st.mtimeMs <= LOG_MAX_AGE_MS) files.push({ file, name, mtime: st.mtimeMs, size: st.size });
+      } catch { /* removed meanwhile */ }
+    }
+  }
+  forgetOthers(REFUSAL_LOG, files);
+  let until = null;
+  for (const { file, name, mtime, size } of files) {
+    for (const r of follow(REFUSAL_LOG, file, mtime, size) || []) {
+      const [, year, month] = LOG_NAME.exec(name).map(Number);
+      // The lines carry no year; a log opened in December may run on into January.
+      const at = new Date(year + (r.month < month ? 1 : 0), r.month - 1, r.day, r.hour, r.minute, r.second).getTime();
+      if (at + r.wait > now && at + r.wait > (until || 0)) until = at + r.wait;
+    }
+  }
+  return until;
+}
+
+let askedFor = null;   // the refusal a fresh reading was already asked for
+
+/** What is left of each group's limits, put right by a refusal newer than the reading. */
+function windowsLeft(now, maxAge) {
+  const usedUpUntil = antigravityUsedUpUntil(now);
+  // Antigravity just refused a request: the last reading is out of date.
+  const news = usedUpUntil !== null && usedUpUntil !== askedFor;
+  const usage = antigravityUsage(now, news ? 0 : maxAge);
+  if (news) askedFor = usedUpUntil;
+  const windows = usage.groups.flatMap((g) => g.windows.map((w) => ({
+    ...windowOf(w.kind, (1 - w.left) * 100, w.resetsAt === null ? NaN : w.resetsAt / 1000, now),
+    group: g.id, groupName: g.name, groupShort: g.short,
+  })));
+  if (usedUpUntil === null) return { usage, windows };
+  if (!windows.length) return { usage, windows: [windowOf('scoped', 100, usedUpUntil / 1000, now)] };
+  for (const w of windows) {
+    if (w.resetsAt !== null && Math.abs(w.resetsAt - usedUpUntil) < REFUSAL_MATCH_MS) Object.assign(w, { usedPercent: 100, leftPercent: 0 });
+  }
+  return { usage, windows };
+}
+
+/** What is left of Antigravity's limits, and the tokens used on this Mac. */
+export function readAntigravityQuota(now = Date.now(), { maxAge } = {}) {
   const brainDir = path.join(agyHome(), 'brain');
   const fiveHourCutoff = now - FIVE_HOUR_MS;
   const d = new Date(now);
@@ -252,8 +307,8 @@ export function readAntigravityQuota(now = Date.now()) {
   }
 
   const localUsage = (fiveHour.messages || today.messages) ? { fiveHour, today, model: latestModel || null } : null;
-  const windows = snap ? snap.windows : [];
-  const observedAt = Math.max(snap?.observedAt || 0, latestAt) || null;
+  const { usage, windows } = windowsLeft(now, maxAge);
+  const observedAt = usage.observedAt || latestAt || null;
   const hasAny = windows.length > 0 || Boolean(localUsage);
 
   return {
@@ -261,9 +316,12 @@ export function readAntigravityQuota(now = Date.now()) {
     name: 'Antigravity',
     kind: windows.length ? 'windows' : 'usage',
     state: hasAny ? 'ok' : 'unknown',
-    source: windows.length ? 'snapshot' : 'local',
+    source: usage.groups.length ? 'cli' : windows.length ? 'log' : 'local',
+    // The numbers shown are from an earlier query, and the latest one failed.
+    stale: usage.groups.length && usage.failed && now - usage.observedAt > STALE_READING_MS ? usage.failed : undefined,
+    missingTool: usage.missing,
+    limitsFailed: !usage.groups.length && usage.failed ? usage.failed : undefined,
     observedAt,
-    plan: snap?.plan || null,
     windows,
     extras: [],
     localUsage,

@@ -54,7 +54,7 @@ export function createTracker({
           if (at - seenAt > MISSING_GRACE_MS) running.delete(id);
           continue;
         }
-        if (session.running) continue;
+        if (session.running || session.limitHidden) continue;
         running.delete(id);
         stoppedAt.set(id, at);
         end(session);
@@ -72,7 +72,7 @@ export function createTracker({
       }
 
       for (const session of sessions) {
-        if (!session.running) continue;
+        if (!session.running && !session.limitHidden) continue;
         running.set(session.id, at);
         if (finishedAt.delete(session.id)) dirty = true;
       }
@@ -103,9 +103,52 @@ export function openedSince(session, finishedAt, { now = Date.now(), lookingAt =
   return Number.isFinite(session.viewedAt) && session.viewedAt > finishedAt + VIEW_GRACE_MS;
 }
 
+const STOP_KEEP_MS = 12 * 60 * 60_000;
+
+/**
+ * Whether a turn an error cut short still shows as 待续: until it runs again,
+ * is cleared, or 12 hours have passed since it stopped (or since the limit that
+ * stopped it was reset, when there is something to do about it again).
+ */
+export function stopShows(session, clearedAt, now = Date.now()) {
+  const { stop } = session;
+  if (!stop || session.running || stop.at <= (clearedAt ?? -Infinity)) return false;
+  return now - Math.max(stop.at, stop.resetsAt || 0) < STOP_KEEP_MS;
+}
+
+/**
+ * For a Codex task its limit stopped: the link that opens the conversation with
+ * 继续 already in the message box, for the user to send. Codex has no retry
+ * button there. It would replace a message typed but not sent, so it is only
+ * ever offered as 接着跑; clicking the task itself just opens the conversation.
+ * Claude shows its own way to retry in the conversation.
+ */
+export function resumeUrl({ provider, open, stop }) {
+  if (provider !== 'codex' || stop?.reason !== 'limit' || !open?.value?.startsWith('codex://threads/')) return null;
+  return open.value + '?prompt=' + encodeURIComponent('继续');
+}
+
+/**
+ * Tools that do not say which conversation their limit stopped: while it is
+ * used up nothing is shown as running. The tracker still knows these were, so
+ * one that finishes once the limit is back counts as finished; one that ends
+ * while it is used up was cut short. `hidden`: the ids hidden so far.
+ */
+export function hideExhausted(sessions, exhausted, hidden) {
+  for (const s of sessions) {
+    if (s.running && exhausted.has(s.provider)) {
+      hidden.add(s.id);
+      Object.assign(s, { running: false, limitHidden: true });
+    } else if (hidden.delete(s.id) && exhausted.has(s.provider)) {
+      s.quietEnd = true;
+    }
+  }
+}
+
 /** The single status every UI shows. What needs you outranks what is done. */
-export function statusOf({ waiting, finished, running }) {
+export function statusOf({ waiting, stopped, finished, running }) {
   if (waiting) return 'waiting';
+  if (stopped) return 'stopped';
   if (finished) return 'finished';
   if (running) return 'running';
   return 'idle';

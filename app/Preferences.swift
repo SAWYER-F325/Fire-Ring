@@ -9,17 +9,19 @@ final class PreferencesWindow: NSObject, NSWindowDelegate, WKScriptMessageHandle
     private var web: WKWebView?
     private let tokenScript: () -> WKUserScript
     private let quit: () -> Void
+    private let openPanel: () -> Void
     private var pendingSection: String?
     private var pageReady = false
     private var pendingReveal: (() -> Void)?
     private var closing = false
 
-    init(tokenScript: @escaping () -> WKUserScript, quit: @escaping () -> Void) {
+    init(tokenScript: @escaping () -> WKUserScript, quit: @escaping () -> Void, openPanel: @escaping () -> Void) {
         self.tokenScript = tokenScript
         self.quit = quit
+        self.openPanel = openPanel
     }
 
-    /// Whether Fire Ring has been opened before (the first launch opens Connections).
+    /// Whether Fire Ring has been opened before (the first launch opens the guide).
     static var onboarded: Bool { FireRingPaths.readConfig()["onboarded"] as? Bool ?? false }
 
     /// 提前在后台把页面加载好，第一次打开时就不会先出现一块空玻璃。
@@ -192,6 +194,8 @@ final class PreferencesWindow: NSObject, NSWindowDelegate, WKScriptMessageHandle
             reply(["loginItem": LoginItem.enabled, "loginItemNeedsApproval": LoginItem.needsApproval, "error": error ?? NSNull()])
         case "theme":
             window?.appearance = FireRingTheme.appearance(for: body["value"] as? String)
+        case "resetResume":
+            ResumeTask.askAgain()
         case "loginPrompt":
             let error = LoginItem.answer(body["choice"] as? String ?? "")
             reply(["loginItem": LoginItem.enabled, "loginItemNeedsApproval": LoginItem.needsApproval, "error": error ?? NSNull()])
@@ -246,6 +250,8 @@ final class PreferencesWindow: NSObject, NSWindowDelegate, WKScriptMessageHandle
             if let path = body["path"] as? String, Diagnostics.isOurs(path) {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             }
+        case "openPanel":
+            openPanel()
         case "close":
             closeAnimated()
         case "quit":

@@ -13,6 +13,7 @@
     --fire-waiting: #ff5a36;
     --fire-copper: #5fe3a1;
     --fire-copper-edge: #50bf87;
+    --fire-stopped: #c3bdb6;
     --fire-running: #7ea6ff;
     --ink: #eef1f6;
     --ink-2: #a8b0bd;
@@ -78,6 +79,7 @@
   .waiting { color: var(--fire-waiting); }
   .finished { color: var(--fire-copper); }
   .running { color: var(--fire-running); }
+  .stopped { color: var(--fire-stopped); }
   svg { display: block; flex: 0 0 auto; }
 
   /* Only running flames move, and only with this one rhythm. */
@@ -129,6 +131,11 @@
   .peekRow.taskRow { height: 52px; gap: 8px; }
   .act.task { background: linear-gradient(180deg, #ffc46b, #ff9a2e); }
   .act.ghost { color: var(--ink); background: rgba(255,255,255,.12); padding: 0 12px; }
+  .resume {
+    flex: 0 0 auto; margin-right: 28px; height: 22px; padding: 0 10px; border: 0; border-radius: 11px; cursor: default;
+    font: inherit; font-size: 11px; color: var(--ink); background: rgba(255,255,255,.14);
+  }
+  .resume.hot { background: rgba(255,255,255,.24); }
   .act.ghost.hot { background: rgba(255,255,255,.2); filter: none; }
   .taskFoot { display: flex; justify-content: flex-end; gap: 2px; padding: 4px 2px 0; }
   .ring { flex: 0 0 auto; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.6px #ffb347; }
@@ -323,7 +330,7 @@
   const logo = (s) => (LOGOS.has(s.provider) ? '<img class="logo" src="logos/' + s.provider + '.png" alt="" aria-hidden="true">' : '');
   const projectName = (s) => (s.project || '').split('/').filter(Boolean).pop() || '';
   const meta = (s) => [providerName(s), projectName(s)].filter(Boolean).join(' · ');
-  const metaHtml = (s) => logo(s) + '<span class="metaText">' + esc(meta(s)) + '</span>';
+  const metaHtml = (s) => logo(s) + '<span class="metaText">' + esc(s.status === 'stopped' ? providerName(s) + ' · ' + stopText(s) : meta(s)) + '</span>';
   const ofStatus = (status) => sessions.filter((s) => s.status === status)
     .sort((a, b) => (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0));
 
@@ -331,13 +338,26 @@
     const shape = 'width="' + size + '" height="' + size + '" viewBox="0 0 24 24" aria-hidden="true"';
     if (status === 'waiting') return '<svg ' + shape + ' fill="currentColor"><path d="' + FLAME + '"/></svg>';
     if (status === 'finished') return '<svg ' + shape + ' fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.500 4.500L19 7.500"/></svg>';
+    if (status === 'stopped') return '<svg ' + shape + ' fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M8.500 6v12M15.500 6v12"/></svg>';
     return '<svg ' + (flicker ? 'class="flicker" ' : '') + shape + ' fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="' + FLAME + '"/></svg>';
   }
   const chip = (status, count) => '<span class="chip ' + status + '">' + icon(status, status === 'finished' ? 13 : 14, status === 'running') + count + '</span>';
   // 全屏 App 里选了「只在等你时显示」：只留等你的任务
   const onlyWaiting = () => fullscreen && fullMode === 'waiting';
 
+  // 待续：停在半路的原因，额度用尽的写几点能接着跑
+  function stopText(s) {
+    if (!s.stop || s.stop.reason !== 'limit') return '出错停下了';
+    if (!s.stop.resetsAt) return '额度用尽了';
+    if (s.stop.resetsAt <= Date.now()) return s.resume ? '额度已重置' : '额度已重置，可以接着跑';
+    const at = new Date(s.stop.resetsAt);
+    const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+    const day = days <= 0 ? '' : days === 1 ? '明天 ' : '周' + '日一二三四五六'[at.getDay()] + ' ';
+    return '额度用尽 · ' + day + String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') + ' 重置';
+  }
+
   function timeText(s) {
+    if (s.status === 'stopped') return '';   // 原因写在第二行
     if (s.status === 'running' && s.backgroundOnly) return '后台运行';
     const since = s.status === 'finished' ? s.finishedAt : s.status === 'waiting' ? s.updatedAt : s.lastPromptAt;
     if (!since) return '';
@@ -413,7 +433,9 @@
     const justWaiting = arrivalsReady ? waiting.filter((s) => !knownWaiting.has(s.id)) : [];
     arrivalsReady = true;
     lastFinishedAt = Math.max(lastFinishedAt, ...finished.map((s) => s.finishedAt));
-    knownWaiting = new Set(waiting.map((s) => s.id));
+    // 归档后消失的对话也记着：恢复时不会当成刚开始等你，又弹一次。
+    const listed = new Set(sessions.map((s) => s.id));
+    knownWaiting = new Set([...waiting.map((s) => s.id), ...[...knownWaiting].filter((id) => !listed.has(id))]);
 
     if (justFinished.length && !onlyWaiting()) burn();
     const arrived = [...(autoPeek && !onlyWaiting() ? justFinished : []), ...(peekWait ? justWaiting : [])];
@@ -499,16 +521,16 @@
   function listHtml(groups, tasks) {
     return BRAND + (tasks.length ? taskListHtml(tasks) : '') + groups.map(([name, rows]) =>
       '<div class="groupLabel"><div class="burnable"><span>' + name + '</span>' +
-        (name === '完成' ? '<button class="clearAll" data-act="clearAll">全部清除</button>' : '') +
+        (name === '完成' || name === '待续' ? '<button class="clearAll" data-act="clearAll" data-status="' + rows[0].status + '">全部清除</button>' : '') +
       '</div></div>' + rows.map((s) =>
-        '<div class="line' + (s.status === 'finished' ? ' clearable' : '') + (s.status === 'waiting' ? ' dismissable' : '') + '" data-id="' + esc(s.id) + '">' +
+        '<div class="line' + (s.status === 'finished' || s.status === 'stopped' ? ' clearable' : '') + (s.status === 'waiting' ? ' dismissable' : '') + '" data-status="' + s.status + '" data-id="' + esc(s.id) + '">' +
           '<div class="row burnable" data-act="open">' +
             '<span class="' + s.status + '">' + icon(s.status, s.status === 'finished' ? 15 : 16, s.status === 'running') + '</span>' +
             '<div class="text"><div class="title">' + esc(label(s)) + '</div><div class="meta">' + metaHtml(s) + '</div></div>' +
-            '<span class="time">' + esc(timeText(s)) + '</span>' +
+            (s.resume ? '<button class="resume" data-act="resume" title="打开对话并填好「继续」，由你发送">接着跑</button>' : '<span class="time">' + esc(timeText(s)) + '</span>') +
           '</div>' +
-          (s.status === 'finished' || s.status === 'waiting'
-            ? '<button class="clear" data-act="clear" aria-label="' + (s.status === 'waiting' ? '清除这条等你' : '清除这条完成') + '"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>'
+          (s.status !== 'running'
+            ? '<button class="clear" data-act="clear" aria-label="' + ({ waiting: '清除这条等你', stopped: '清除这条待续' }[s.status] || '清除这条完成') + '"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>'
             : '') +
         '</div>').join('')).join('');
   }
@@ -516,13 +538,14 @@
   function render() {
     for (const s of sessions) if (!orderIndex.has(s.id)) orderIndex.set(s.id, nextOrder++);
     const waiting = ofStatus('waiting');
+    const stopped = onlyWaiting() ? [] : ofStatus('stopped');
     const finished = onlyWaiting() ? [] : ofStatus('finished');
     const running = onlyWaiting() ? [] : ofStatus('running');
 
     // 提醒了几次都没理的事，只在刘海上留个小圆点。
     const quiet = taskOn() && Number.isSafeInteger(taskView.quiet) && taskView.quiet > 0 ? taskView.quiet : 0;
     const leftHtml = (quiet ? '<span class="chip tasky" title="有放了很久的事"><i class="tdot"></i>' + quiet + '</span>' : '') +
-      (waiting.length ? chip('waiting', waiting.length) : '') + (finished.length ? chip('finished', finished.length) : '');
+      (waiting.length ? chip('waiting', waiting.length) : '') + (finished.length ? chip('finished', finished.length) : '') + (stopped.length ? chip('stopped', stopped.length) : '');
     if (leftHtml !== lastLeftHtml) { lastLeftHtml = leftHtml; left.innerHTML = leftHtml; }
     const rightHtml = running.length ? chip('running', running.length) : '';
     if (rightHtml !== lastRightHtml) { lastRightHtml = rightHtml; right.innerHTML = rightHtml; }
@@ -538,7 +561,7 @@
     const taskRows = taskPeekIds ? taskPeekIds.map(taskById).filter(Boolean) : [];
     if (taskPeekIds && !taskRows.length) { clearPeek(); showList = false; }
 
-    const total = waiting.length + finished.length + running.length + (demoItem ? 1 : 0) + tasks.length;
+    const total = waiting.length + stopped.length + finished.length + running.length + (demoItem ? 1 : 0) + tasks.length;
     const mode = !showList || !total ? null : peekIds ? 'peek' : taskPeekIds ? 'tasks' : 'list';
     if (!mode) {
       cardHost.querySelector('.card')?.classList.remove('in');
@@ -546,12 +569,12 @@
       return;
     }
     const moreCount = mode === 'peek' && !demoItem && total > peekRows.length ? total : 0;
-    const groups = [['等你', waiting], ['完成', finished], ['在跑', running]].filter(([, rows]) => rows.length);
+    const groups = [['等你', waiting], ['完成', finished], ['在跑', running], ['待续', stopped]].filter(([, rows]) => rows.length);
     const taskSig = (rows) => rows.map((t) => t.id + ':' + t.text + ':' + taskTime(t)).join('|');
     const signature = mode === 'peek'
       ? 'peek|' + moreCount + '|' + peekRows.map((s) => s.id + ':' + s.status + ':' + label(s)).join('|')
       : mode === 'tasks' ? 'tasks|' + taskSig(taskRows)
-      : 'list|' + taskSig(tasks) + '|' + groups.flatMap(([, rows]) => rows).map((s) => s.id + ':' + s.status + ':' + label(s) + ':' + timeText(s)).join('|');
+      : 'list|' + taskSig(tasks) + '|' + groups.flatMap(([, rows]) => rows).map((s) => s.id + ':' + s.status + ':' + label(s) + ':' + (s.status === 'stopped' ? stopText(s) + (s.resume ? '+' : '') : timeText(s))).join('|');
 
     const width = mode === 'list' ? LIST_WIDTH : PEEK_WIDTH;
     root.style.setProperty('--open-w', width + 'px');
@@ -586,7 +609,8 @@
       showList = false;
       clearPeek();
     }
-    if (kind === 'url' && session.open.value) send({ kind: 'openURL', url: session.open.value });
+    if (kind === 'resume') send({ kind: 'resume', url: session.open.value });
+    else if (kind === 'url' && session.open.value) send({ kind: 'openURL', url: session.open.value });
     else if (kind === 'terminal' && session.open.value) send({ kind: 'terminal', command: session.open.value });
     else if (kind === 'app' && session.open.value) send({ kind: 'openApp', bundle: session.open.value });
     else {
@@ -639,7 +663,7 @@
     return Promise.all(each).then(() => { burning -= 1; });
   }
 
-  const finishedLines = () => [...cardHost.querySelectorAll('.line.clearable:not(.burning)')];
+  const clearableLines = (status) => [...cardHost.querySelectorAll('.line.clearable[data-status="' + status + '"]:not(.burning)')];
 
   function dismiss(session) {
     const seen = session.status;
@@ -717,13 +741,14 @@
     if (target.dataset.act === 'clearAll') {
       if (burning) return;
       send({ kind: 'burn', scope: 'all' });
-      api('/dismiss-finished', { method: 'POST' }).catch(() => {});
-      for (const s of sessions) if (s.status === 'finished') { s.status = 'idle'; s.finished = false; }
+      const { status } = target.dataset;   // 完成，或待续
+      api('/dismiss-' + status, { method: 'POST' }).catch(() => {});
+      for (const s of sessions) if (s.status === status) { s.status = 'idle'; s[status] = false; }
       target.classList.add('spent');
-      // The whole 完成 group burns, heading first, then each completion in turn.
+      // The whole group burns, heading first, then each line in turn.
       // Nothing else left: the notch closes when the fire is out.
-      const left = sessions.some((s) => s.status === 'waiting' || s.status === 'running');
-      const group = [target.closest('.groupLabel'), ...finishedLines()].filter(Boolean);
+      const left = sessions.some((s) => s.status !== 'idle');
+      const group = [target.closest('.groupLabel'), ...clearableLines(status)].filter(Boolean);
       burnAway(group, 90, { fold: left }).then(render);
       return;
     }
@@ -743,7 +768,7 @@
       return;
     }
     if (session.status === 'finished') dismiss(session);
-    openTarget(session);
+    openTarget(target.dataset.act === 'resume' ? { ...session, open: { kind: 'resume', value: session.resume } } : session);
   });
 
   function setHot(el) {
@@ -757,7 +782,7 @@
   // the pointer instead.
   window.__pointer = (x, y) => {
     const el = document.elementFromPoint(x, y);
-    setHot(el ? el.closest('.clear, .act, .more, .clearAll, .brandBtn') || el.closest('.line') : null);
+    setHot(el ? el.closest('.clear, .act, .resume, .more, .clearAll, .brandBtn') || el.closest('.line') : null);
     if (hotEl?.closest('.taskRow')) setHot(hotEl.classList.contains('act') ? hotEl : null);
     if (hotEl?.classList.contains('clear')) hotEl.closest('.line').classList.add('hot');
     cardHost.querySelectorAll('.line.hot').forEach((line) => {
@@ -894,7 +919,7 @@
     taskView = data.tasks || null;
     // Completions cleared elsewhere (opened in their own app, or from the
     // menu bar) burn away here too rather than vanish.
-    const gone = finishedLines().filter((line) => was.get(line.dataset.id) === 'finished' && (byId(line.dataset.id)?.status ?? 'idle') === 'idle');
+    const gone = clearableLines('finished').concat(clearableLines('stopped')).filter((line) => was.get(line.dataset.id) === line.dataset.status && (byId(line.dataset.id)?.status ?? 'idle') === 'idle');
     if (gone.length) burnAway(gone, 80).then(render);
     updateVisibility();
     checkArrivals();

@@ -12,8 +12,8 @@ import { readCodexSessions, readClaudeSessions, primeCodexTitles } from './provi
 import { readAntigravitySessions } from './provider-antigravity.mjs';
 import { readCursorSessions, recordCursorHook } from './provider-cursor.mjs';
 import { readGrokSessions, recordGrokHook } from './provider-grok.mjs';
-import { createTracker, openedSince, statusOf } from './status.mjs';
-import { exhaustedProviders, readCodexQuota, readQuota } from './quota.mjs';
+import { createTracker, hideExhausted, openedSince, resumeUrl, statusOf, stopShows } from './status.mjs';
+import { connectedQuota, exhaustedProviders, readQuota } from './quota.mjs';
 import { createAlerts } from './alerts.mjs';
 import { createTasks, parseTaskText } from './tasks.mjs';
 import { dshIsFrontmost } from './focus.mjs';
@@ -89,6 +89,10 @@ function readState() {
     finishedAt: raw.finishedAt && typeof raw.finishedAt === 'object' ? raw.finishedAt : {},
     // 手动清掉的「等你」：id -> 清除时这条对话的最后更新时间。对话有新动静就失效。
     ignoredWaiting: raw.ignoredWaiting && typeof raw.ignoredWaiting === 'object' ? raw.ignoredWaiting : {},
+    // 额度用尽、在等重置的工具：重置时提醒一次。
+    waitingReset: raw.waitingReset && typeof raw.waitingReset === 'object' ? raw.waitingReset : {},
+    // 手动清掉的「待续」：id -> 那次停下的时间。之后再停一次会重新显示。
+    clearedStops: raw.clearedStops && typeof raw.clearedStops === 'object' ? raw.clearedStops : {},
   };
 }
 
@@ -173,7 +177,15 @@ export function startStateServer(port = STATE_PORT) {
     },
   });
 
-  const alerts = createAlerts({ codexQuota: () => readCodexQuota(), deepseekBalance: () => lastBalance() });
+  const alerts = createAlerts({
+    quotas: () => connectedQuota(),
+    deepseekBalance: () => lastBalance(),
+    waitingReset: state.waitingReset,
+    onWaitingReset: (waitingReset) => {
+      state = { ...state, waitingReset };
+      writeState(state);
+    },
+  });
   const tasks = createTasks();
   // 任务提醒等 App 第一次来取提醒、记下起点之后再算，免得刚启动就到点的那条被当成旧的跳过。
   // 没有 App 来取（单独跑后台时）最多等 15 秒。
@@ -190,7 +202,7 @@ export function startStateServer(port = STATE_PORT) {
   // show changes, so a change never waits for the next poll.
   function publish() {
     const shown = snapshot
-      .map((s) => [s.id, s.status, s.title, s.project, s.finishedAt, s.lastPromptAt, s.open?.value])
+      .map((s) => [s.id, s.status, s.title, s.project, s.finishedAt, s.lastPromptAt, s.open?.value, s.resume])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
     const cfg = readConfig();
     const next = JSON.stringify([notchPrefs(state), updateBadge(), cfg.providers, cfg.quota, cfg.quotaOrder, cfg.theme,
@@ -226,8 +238,20 @@ export function startStateServer(port = STATE_PORT) {
       s.finishedAt = tracker.finishedAt(s.id);
       s.turnEndedAt = tracker.endedAt(s.id);
       s.finished = s.finishedAt !== null;
+      s.stopped = stopShows(s, state.clearedStops[s.id]);
       s.status = statusOf(s);
+      // 「接着跑」：额度重置后才给。
+      s.resume = s.status === 'stopped' && s.stop.resetsAt && s.stop.resetsAt <= Date.now() ? resumeUrl(s) : null;
     }
+  }
+
+  // 清掉「待续」：记下是哪一次停下的，之后再停一次会重新显示。
+  function clearStops(sessions) {
+    const cutoff = Date.now() - 8 * 24 * 60 * 60_000;
+    const kept = Object.entries(state.clearedStops).filter(([, at]) => at > cutoff);
+    const now = sessions.map((s) => [s.id, s.stop.at]);
+    state = { ...state, clearedStops: Object.fromEntries([...kept, ...now]) };
+    writeState(state);
   }
 
   function forgetIgnored(id) {
@@ -259,6 +283,7 @@ export function startStateServer(port = STATE_PORT) {
     }
   }
 
+  const hiddenByLimit = new Set();
   function refresh() {
     const { providers } = readConfig();
     const live = liveDsh();
@@ -292,10 +317,7 @@ export function startStateServer(port = STATE_PORT) {
     const sessions = [...dsh, ...codex, ...claude, ...antigravity, ...cursor, ...grok]
       .sort((a, b) => (b.running ? 1 : 0) - (a.running ? 1 : 0) || b.updatedAt - a.updatedAt);
     // Nothing can run on a platform whose usage limit is used up.
-    const exhausted = exhaustedProviders();
-    for (const s of sessions) {
-      if (s.running && exhausted.has(s.provider)) Object.assign(s, { running: false, quietEnd: true, limitHidden: true });
-    }
+    hideExhausted(sessions, exhaustedProviders(), hiddenByLimit);
     tracker.update(sessions);
     clearViewed(sessions);
     snapshot = sessions;
@@ -324,9 +346,10 @@ export function startStateServer(port = STATE_PORT) {
       if (before === s.status) continue;
       lastStatus.set(s.id, s.status);
       if (firstPass || (!before && s.status === 'idle')) continue;
-      const why = s.limitHidden ? '额度用完，按不在跑处理'
+      const why = s.limitHidden ? '额度用尽，按不在跑处理'
         : s.stale ? '超过 20 分钟没有新记录'
           : s.waiting ? '在等你'
+            : s.status === 'stopped' ? (s.stop.reason === 'limit' ? '额度用尽，待续' : '出错，待续')
             : s.quietEnd ? '被打断或额度拒绝'
               : s.status === 'finished' ? '这一轮结束'
                 : s.status === 'running' ? '开始运行' : '';
@@ -578,7 +601,7 @@ export function startStateServer(port = STATE_PORT) {
       return json({ text, dueAt });
     }
 
-    const writes = ['/open', '/opened', '/dismiss', '/dismiss-finished', '/pending', '/island', '/autopeek', '/peek-seconds', '/notch-prefs', '/alerts/prefs', '/demo', '/reset', '/dsh-live', '/hook', '/log',
+    const writes = ['/open', '/opened', '/dismiss', '/dismiss-finished', '/dismiss-stopped', '/pending', '/island', '/autopeek', '/peek-seconds', '/notch-prefs', '/alerts/prefs', '/demo', '/reset', '/dsh-live', '/hook', '/log',
       '/config', '/update/check', '/update/download', '/setup/deepseek', '/setup/provider',
       '/deepseek/key', '/deepseek/recheck',
       '/tasks/add', '/tasks/update', '/tasks/focus', '/tasks/done', '/tasks/undo', '/tasks/remove',
@@ -626,7 +649,10 @@ export function startStateServer(port = STATE_PORT) {
             writeState(state);
             console.log('[ui] waiting dismissed', (session.providerName || session.provider), id.slice(0, 8));
           }
-          tracker.dismiss(id);
+          if (session && session.stopped && (!seen || seen === 'stopped')) {
+            clearStops([session]);
+          }
+          if (seen !== 'stopped') tracker.dismiss(id);
           decorate();
           publish();
         }
@@ -642,6 +668,13 @@ export function startStateServer(port = STATE_PORT) {
         decorate();
         publish();
         return json({ ok: true, cleared });
+      }
+      case '/dismiss-stopped': {
+        const stopped = snapshot.filter((s) => s.stopped);
+        if (stopped.length) clearStops(stopped);
+        decorate();
+        publish();
+        return json({ ok: true, cleared: stopped.length });
       }
       case '/pending': {
         const session = param('session');

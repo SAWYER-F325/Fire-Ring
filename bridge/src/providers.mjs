@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { follow, forgetOthers, parseWhole } from './log-follow.mjs';
+import { stopShows } from './status.mjs';
 
 const HOME = os.homedir();
 const CODEX_ROOT = process.env.CODEX_HOME ? path.join(process.env.CODEX_HOME, 'sessions') : path.join(HOME, '.codex', 'sessions');
@@ -22,6 +23,10 @@ const CODEX_DB = process.env.CODEX_HOME
 
 const MAX_AGE_MS = 24 * 60 * 60 * 1000; // 一天前的会话不放进列表
 const MAX_FILES = 24;
+// A task its usage limit stopped stays listed until after the reset, which for
+// a weekly limit can be a week away.
+const HELD_AGE_MS = 8.5 * 24 * 60 * 60 * 1000;
+const HELD_TAIL_BYTES = 256 * 1024;
 // A "running" session whose log has not moved for this long crashed or was
 // closed. It leaves the running list without counting as a completion.
 const STALE_MS = 20 * 60 * 1000;
@@ -142,6 +147,42 @@ function recentFiles(root, limit = MAX_FILES, maxAge = MAX_AGE_MS) {
   return files.slice(0, limit);
 }
 
+function tailOf(file, size) {
+  const length = Math.min(size, HELD_TAIL_BYTES);
+  const buffer = Buffer.alloc(length);
+  const fd = fs.openSync(file, 'r');
+  try { fs.readSync(fd, buffer, 0, length, size - length); } finally { fs.closeSync(fd); }
+  return buffer;
+}
+
+const heldTails = new Map(); // file -> { mtime, size, hit }: whether its end mentions a limit
+
+/** The logs to list: the recent ones, and older ones that may end at a usage limit (`held`). */
+function listedFiles(root, limitMark) {
+  const all = recentFiles(root, Infinity, HELD_AGE_MS);
+  const now = Date.now();
+  const recent = all.filter((f) => now - f.mtime <= MAX_AGE_MS).slice(0, MAX_FILES);
+  const older = all.slice(recent.length);
+  const held = older.filter(({ file, mtime, size }) => {
+    let known = heldTails.get(file);
+    if (!known || known.mtime !== mtime || known.size !== size) {
+      let hit = false;
+      try {
+        hit = tailOf(file, size).includes(limitMark);
+      } catch {
+        /* removed meanwhile */
+      }
+      known = { mtime, size, hit };
+      heldTails.set(file, known);
+    }
+    return known.hit;
+  });
+  const there = new Set(older.map((f) => f.file));
+  for (const file of heldTails.keys()) if (file.startsWith(root) && !there.has(file)) heldTails.delete(file);
+  return [...recent, ...held.map((f) => ({ ...f, held: true }))];
+}
+const stillHeld = (session) => session.stop?.reason === 'limit' && stopShows(session);
+
 function textOf(content) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -202,6 +243,9 @@ const CODEX = {
     askedAt: -1,
     lastUserAt: -1,
     pendingApproval: null,
+    // The latest turn ended with an error instead of an answer: { at, reason, resetsAt }.
+    stop: null,
+    windows: [],   // the last limits reported, to tell when the used-up one resets
   }),
   line: codexLine,
   result: codexResult,
@@ -210,6 +254,24 @@ const CODEX = {
 export function parseCodex(file) {
   return parseWhole(CODEX, file);
 }
+
+export const isUsageLimit = (error) => Boolean(error) && JSON.stringify(error.codex_error_info ?? '').includes('usage_limit');
+
+/**
+ * The window a "usage limit" refusal at `at` (ms) is about: the fullest one, if
+ * near full. One that had already reset by then says nothing about the refusal.
+ */
+export function refusedWindow(windows, at) {
+  const [fullest] = windows.filter((w) => Number(w.resets_at) * 1000 > at)
+    .sort((a, b) => b.used_percent - a.used_percent || b.resets_at - a.resets_at);
+  return fullest && fullest.used_percent >= NEARLY_FULL ? fullest : null;
+}
+const usedUpReset = (windows, at) => {
+  const window = refusedWindow(windows, at);
+  return window ? window.resets_at * 1000 : null;
+};
+// The last reading before a refusal can still be a little short of 100%.
+export const NEARLY_FULL = 95;
 
 function codexLine(s, line) {
   if (!line.trim()) return;
@@ -235,9 +297,23 @@ function codexLine(s, line) {
     const ordinal = typeof record.ordinal === 'number' ? record.ordinal : 0;
     if (kind === 'task_started') {
       s.lastStart = Math.max(s.lastStart, ordinal);
+      s.stop = null;
       if (s.askedAt >= 0) s.lastUserAt = s.position;   // a new turn means the conversation moved on
     }
-    if (kind === 'task_complete') s.lastComplete = Math.max(s.lastComplete, ordinal);
+    if (kind === 'token_count' && record.payload.rate_limits) {
+      const windows = [record.payload.rate_limits.primary, record.payload.rate_limits.secondary].filter(Boolean);
+      if (windows.length) s.windows = windows;
+    }
+    if (kind === 'task_complete') {
+      s.lastComplete = Math.max(s.lastComplete, ordinal);
+      // A turn cut short (the usage limit above all) is also written as complete, with the error beside it.
+      const { error } = record.payload;
+      s.stop = !error ? null : {
+        at: Date.parse(record.timestamp) || s.updatedAt,
+        reason: isUsageLimit(error) ? 'limit' : 'error',
+        resetsAt: isUsageLimit(error) ? usedUpReset(s.windows, Date.parse(record.timestamp) || s.updatedAt) : null,
+      };
+    }
     if (kind === 'turn_aborted') s.lastAborted = Math.max(s.lastAborted, ordinal);
     if (typeof kind === 'string' && kind.endsWith('approval_request')) s.pendingApproval = record.payload.call_id || kind;
     if (kind === 'task_complete' || kind === 'turn_aborted') s.pendingApproval = null;
@@ -264,7 +340,7 @@ function codexLine(s, line) {
 }
 
 function codexResult(s, file) {
-  const { meta, title, lastStart, lastComplete, lastAborted, updatedAt, askedAt, lastUserAt, pendingApproval } = s;
+  const { meta, title, lastStart, lastComplete, lastAborted, updatedAt, askedAt, lastUserAt, pendingApproval, stop } = s;
   if (!meta) return null;
   // Codex runs internal review/subagent threads through the same log format;
   // they are not conversations the user started.
@@ -279,12 +355,13 @@ function codexResult(s, file) {
   const id = String(meta.id || meta.session_id || path.basename(file, '.jsonl'));
   const cwd = typeof meta.cwd === 'string' ? meta.cwd : '';
   const running = lastStart > Math.max(lastComplete, lastAborted);
-  const quietEnd = lastAborted > Math.max(lastStart, lastComplete);
+  const quietEnd = lastAborted > Math.max(lastStart, lastComplete) || (Boolean(stop) && !running);
 
   return {
     id,
     provider: 'codex',
     quietEnd,
+    stop: running ? null : stop,
     providerName: 'Codex',
     title: title || (cwd ? path.basename(cwd) : 'Codex 会话'),
     project: cwd,
@@ -330,14 +407,45 @@ function codexReadState() {
   return codexRead.unread ? codexRead : null;
 }
 
+// A conversation opened after the limit was used up is refused without ever
+// getting a reading of its own. The limit is the account's, so the last reading
+// any conversation wrote before the refusal says when it resets.
+const refusalResets = new Map(); // session id + stop time -> ms | null
+function accountReset({ id, stop }) {
+  const key = id + ':' + stop.at;
+  if (refusalResets.has(key)) return refusalResets.get(key);
+  let last = null;
+  for (const { file, size } of recentFiles(CODEX_ROOT, Infinity, HELD_AGE_MS)) {
+    let lines = [];
+    try { lines = tailOf(file, size).toString('utf8').split('\n'); } catch { /* removed meanwhile */ }
+    for (const line of lines) {
+      if (!line.includes('"rate_limits"')) continue;
+      try {
+        const { timestamp, payload } = JSON.parse(line);
+        const at = Date.parse(timestamp);
+        const windows = [payload.rate_limits.primary, payload.rate_limits.secondary].filter(Boolean);
+        if (windows.length && at <= stop.at && !(last && last.at > at)) last = { at, windows };
+      } catch {
+        /* cut by the tail, or not a reading */
+      }
+    }
+  }
+  const resetsAt = last ? usedUpReset(last.windows, stop.at) : null;
+  refusalResets.set(key, resetsAt);
+  return resetsAt;
+}
+
 export function readCodexSessions() {
   const out = [];
   const names = codexTitleCache.map;
-  const files = recentFiles(CODEX_ROOT);
+  const files = listedFiles(CODEX_ROOT, 'usage_limit');
   forgetOthers(CODEX, files);
-  for (const { file, mtime, size } of files) {
+  for (const { file, mtime, size, held } of files) {
     let session = follow(CODEX, file, mtime, size);
-    if (!session) continue;
+    if (session?.stop?.reason === 'limit' && !session.stop.resetsAt) {
+      session = { ...session, stop: { ...session.stop, resetsAt: accountReset(session) } };
+    }
+    if (!session || (held && !stillHeld(session))) continue;
     const known = names.get(session.id);
     if (known && known.source && String(known.source).startsWith('guardian')) continue;
     if (known && known.name) session = { ...session, title: known.name };
@@ -377,6 +485,7 @@ const CLAUDE = {
     turn: 'closed', // open | closed | interrupted
     updatedAt: 0,
     limitedUntil: 0, // a usage limit refused the last request until then
+    stop: null,      // the latest turn ended with an error: { at, reason, resetsAt }
     pendingAsk: null, // a question or plan approval nobody has answered yet
     blockedOnUser: false, // the turn ended asking for a decision
     background: new Map(), // background task id -> when it started, until reported done
@@ -419,10 +528,13 @@ function claudeLine(s, line) {
   if (record.type === 'assistant' && record.isApiErrorMessage) {
     // An API error (a usage limit above all) ends the turn without finishing it.
     const limit = record.apiErrorParams && record.apiErrorParams.rate_limit_info;
-    if (limit && limit.status === 'rejected') s.limitedUntil = (Number(limit.resetsAt) || 0) * 1000;
+    const refused = Boolean(limit && limit.status === 'rejected');
+    if (refused) s.limitedUntil = (Number(limit.resetsAt) || 0) * 1000;
+    s.stop = { at: Date.parse(record.timestamp) || s.updatedAt, reason: refused ? 'limit' : 'error', resetsAt: refused ? s.limitedUntil || null : null };
     s.turn = 'interrupted';
   } else if (record.type === 'assistant') {
     s.limitedUntil = 0;
+    s.stop = null;
     // A new turn after the one that asked: whoever started it (you, or a
     // message from another Claude session), the question is no longer open.
     if (s.turn === 'closed') s.blockedOnUser = false;
@@ -467,7 +579,7 @@ function claudeLine(s, line) {
 
 function claudeResult(s, file) {
   if (s.lines === 0) return null;
-  const { cwd, title, customTitle, entrypoint, turn, updatedAt, limitedUntil, pendingAsk, blockedOnUser, background } = s;
+  const { cwd, title, customTitle, entrypoint, turn, updatedAt, limitedUntil, stop, pendingAsk, blockedOnUser, background } = s;
   const sessionId = s.sessionId || path.basename(file, '.jsonl');
 
   const open = entrypoint === 'claude-desktop'
@@ -492,6 +604,8 @@ function claudeResult(s, file) {
     cwd,
     running: (turn === 'open' && !blocked && !asking) || backgroundOnly,
     quietEnd: (turn === 'interrupted' && !backgroundOnly) || blocked,
+    // Cut short by an error, and nothing has started it again since.
+    stop: stop && !backgroundOnly && (turn === 'interrupted' || blocked) ? stop : null,
     backgroundOnly,
     waiting: waitingOnUser,
     updatedAt,
@@ -501,11 +615,11 @@ function claudeResult(s, file) {
 
 export function readClaudeSessions() {
   const out = [];
-  const files = recentFiles(CLAUDE_ROOT);
+  const files = listedFiles(CLAUDE_ROOT, 'rate_limit_info');
   forgetOthers(CLAUDE, files);
-  for (const { file, mtime, size } of files) {
+  for (const { file, mtime, size, held } of files) {
     const session = follow(CLAUDE, file, mtime, size);
-    if (!session) continue;
+    if (!session || (held && !stillHeld(session))) continue;
     out.push({ ...linkToDesktop(settle(session, mtime)), updatedAt: session.updatedAt || mtime });
   }
   return out;

@@ -60,7 +60,8 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     private let bridge = BridgeProcess()
     private lazy var preferences = PreferencesWindow(
         tokenScript: { [unowned self] in self.tokenScript() },
-        quit: { [unowned self] in self.quit() }
+        quit: { [unowned self] in self.quit() },
+        openPanel: { [unowned self] in self.togglePanelFromNotch() }
     )
 
     func quit() {
@@ -179,9 +180,9 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         // 提前把设置页加载好，第一次打开时直接是毛玻璃
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.preferences.prepare() }
         if !PreferencesWindow.onboarded {
-            // First launch: open Connections once, so there is a place to start.
+            // First launch: open the guide once; its last step leads to Connections.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                self?.preferences.show(section: "connect")
+                self?.preferences.show(section: "guide")
                 self?.postBridge("/config?onboarded=1")
             }
         }
@@ -785,6 +786,9 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             if let height = (body["height"] as? NSNumber)?.doubleValue { settings.setContentHeight(CGFloat(height)) }
         case "openURL":
             if let text = body["url"] as? String, let url = URL(string: text) { NSWorkspace.shared.open(url) }
+        case "resume":
+            // 等面板和刘海先收起，再问
+            if let link = body["url"] as? String { DispatchQueue.main.async { ResumeTask.open(link) } }
         case "openApp":
             if let bundle = body["bundle"] as? String { raise(bundle: bundle) }
         case "terminal":

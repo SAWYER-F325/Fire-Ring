@@ -11,11 +11,18 @@ final class AlertCenter: NSObject, UNUserNotificationCenterDelegate {
     /// 点了某条通知：打开对应的对话。
     var openSession: ((String) -> Void)?
 
+    /// 额度恢复的通知上带的按钮：打开 Codex 对话并填好「继续」，由用户发送。
+    private static let resumeID = "resume"
+
     private var playing: NSSound?
     private static let soundID = try! NSRegularExpression(pattern: "^(fr-[a-z]+|mac-[A-Za-z]+)$")
 
     func start() {
         UNUserNotificationCenter.current().delegate = self
+        let resume = UNNotificationAction(identifier: Self.resumeID, title: "接着跑", options: [.foreground])
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: Self.resumeID, actions: [resume], intentIdentifiers: []),
+        ])
     }
 
     // MARK: 提示音
@@ -69,13 +76,17 @@ final class AlertCenter: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// 发一条通知；没有权限就不发。声音由 Fire Ring 自己放，通知本身不带声音。
-    func post(title: String, body: String, session: String?) {
+    func post(title: String, body: String, session: String?, resume: String? = nil) {
         permission { value in
             guard value == "granted" else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
             if let session { content.userInfo = ["session": session] }
+            if let resume {
+                content.userInfo["resume"] = resume
+                content.categoryIdentifier = Self.resumeID
+            }
             let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
             UNUserNotificationCenter.current().add(request) { error in
                 if let error { NSLog("Fire Ring: notification failed: %@", error.localizedDescription) }
@@ -91,7 +102,8 @@ final class AlertCenter: NSObject, UNUserNotificationCenterDelegate {
             post(
                 title: String((body["title"] as? String ?? "Fire Ring").prefix(120)),
                 body: String((body["body"] as? String ?? "").prefix(240)),
-                session: body["session"] as? String
+                session: body["session"] as? String,
+                resume: body["resume"] as? String
             )
         }
     }
@@ -104,10 +116,53 @@ final class AlertCenter: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        if let session = response.notification.request.content.userInfo["session"] as? String {
+        let info = response.notification.request.content.userInfo
+        if response.actionIdentifier == Self.resumeID, let link = info["resume"] as? String,
+           ResumeTask.isOurs(link) {
+            DispatchQueue.main.async { ResumeTask.open(link) }
+        } else if let session = info["session"] as? String {
             DispatchQueue.main.async { self.openSession?(session) }
         }
         completionHandler()
+    }
+}
+
+/// 「接着跑」：打开 Codex 的对话并填好「继续」。它会替换那个对话里没发的草稿，
+/// Fire Ring 又看不到有没有草稿，所以先问一声；勾了「以后不再问」才直接打开。
+/// 通知、刘海和面板都走这里。
+enum ResumeTask {
+    private static let skipKey = "resume.skipWarning"
+
+    /// 「重置设置」后重新开始问。
+    static func askAgain() { UserDefaults.standard.removeObject(forKey: skipKey) }
+
+    static func isOurs(_ link: String) -> Bool { link.hasPrefix("codex://threads/") }
+
+    static func open(_ link: String) {
+        guard isOurs(link), let url = URL(string: link) else { return }
+        if UserDefaults.standard.bool(forKey: skipKey) {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "打开对话，填好「继续」？"
+        alert.informativeText = "发送由你来按。如果那个对话的输入框里有没发的草稿，会被「继续」替换掉，找不回来。"
+        alert.addButton(withTitle: "接着跑")
+        alert.addButton(withTitle: "只打开对话")
+        alert.addButton(withTitle: "取消")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "以后不再问，直接填好"
+        alert.window.level = .modalPanel
+        NSApp.activate()
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            if alert.suppressionButton?.state == .on { UserDefaults.standard.set(true, forKey: skipKey) }
+            NSWorkspace.shared.open(url)
+        case .alertSecondButtonReturn:
+            if let plain = URL(string: String(link.prefix { $0 != "?" })) { NSWorkspace.shared.open(plain) }
+        default:
+            break
+        }
     }
 }
 

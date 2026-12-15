@@ -36,6 +36,7 @@
     --card: rgba(255,255,255,.05); --card-shadow: inset 0 0 0 .5px rgba(255,255,255,.08);
     --nav-on: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.08)); --nav-on-ink: #eef1f6;
     --nav-on-shadow: inset 0 1px 0 rgba(255,255,255,.22);
+    --scene: radial-gradient(90% 120% at 20% 0%, rgba(255,122,43,.26), transparent 60%), radial-gradient(80% 110% at 100% 100%, rgba(76,141,255,.20), transparent 60%), rgba(255,255,255,.05); --scene-panel: #232329;
     --glyph-claude: #e8a083; --glyph-dsh: #9aaeff; --glyph-antigravity: #7bc7ff; --glyph-cursor: #b49cff; --glyph-grok: #eef1f6;
     --liquid: cubic-bezier(.2,.8,.2,1);
     --spring: linear(0, 0.058, 0.194, 0.361, 0.529, 0.679, 0.802, 0.897, 0.964, 1.007, 1.032, 1.044, 1.046, 1.042, 1.035, 1.028, 1.02, 1.013, 1.008, 1);
@@ -68,6 +69,7 @@
     --card: rgba(255,255,255,.46);
     --card-shadow: 0 1px 2px rgba(40,45,120,.05), 0 8px 24px rgba(40,45,120,.06), inset 0 0 0 .5px rgba(255,255,255,.75), inset 0 0 0 1px rgba(40,45,120,.06);
     --nav-on: #5249e0; --nav-on-ink: #ffffff; --nav-on-shadow: 0 8px 20px -10px rgba(82,73,224,.8);
+    --scene: radial-gradient(90% 120% at 10% 0%, rgba(255,170,110,.42), transparent 60%), radial-gradient(80% 110% at 100% 100%, rgba(129,140,248,.40), transparent 60%), rgba(255,255,255,.5); --scene-panel: #fbfbff;
     --glyph-claude: #a94a26; --glyph-dsh: #3346b8; --glyph-antigravity: #1665b8; --glyph-cursor: #5a38b8; --glyph-grok: #14152b;
   }
   @media (prefers-color-scheme: light) {
@@ -97,6 +99,7 @@
     --card: rgba(255,255,255,.46);
     --card-shadow: 0 1px 2px rgba(40,45,120,.05), 0 8px 24px rgba(40,45,120,.06), inset 0 0 0 .5px rgba(255,255,255,.75), inset 0 0 0 1px rgba(40,45,120,.06);
     --nav-on: #5249e0; --nav-on-ink: #ffffff; --nav-on-shadow: 0 8px 20px -10px rgba(82,73,224,.8);
+    --scene: radial-gradient(90% 120% at 10% 0%, rgba(255,170,110,.42), transparent 60%), radial-gradient(80% 110% at 100% 100%, rgba(129,140,248,.40), transparent 60%), rgba(255,255,255,.5); --scene-panel: #fbfbff;
     --glyph-claude: #a94a26; --glyph-dsh: #3346b8; --glyph-antigravity: #1665b8; --glyph-cursor: #5a38b8; --glyph-grok: #14152b;
     }
   }
@@ -298,6 +301,60 @@
   .hours input { width: 84px; font-family: inherit; font-size: 13px; }
   .money input { width: 70px; flex: 0 0 auto; text-align: right; font-family: inherit; font-size: 13px; }
 
+  /* ── 使用教程 ───────────────────────────────────────────── */
+  #pane-guide { display: flex; flex-direction: column; }
+  #pane-guide h1 { margin-bottom: 12px; }
+  .seg.guideTabs { flex: 0 0 auto; grid-template-columns: repeat(6, 1fr); }
+  .guideTabs i { width: calc((100% - 4px) / 6); transform: translateX(calc(100% * var(--at, 0))); }
+  .guideTabs button { padding: 0; white-space: nowrap; }
+  .guideTabs button[aria-selected="true"] { color: var(--on-accent); }
+  .step { display: none; }
+  .step.on { display: block; animation: stepIn 320ms var(--liquid); }
+  @keyframes stepIn { from { opacity: 0; transform: translateX(10px); } }
+  .scene { position: relative; height: 186px; margin: 14px 0 16px; border-radius: 14px; overflow: hidden; box-shadow: var(--card-shadow); background: var(--scene); }
+  .step h3 { margin: 0 0 8px; font-size: 16px; line-height: 22px; font-weight: 600; }
+  .points { margin: 0; padding: 0; list-style: none; color: var(--ink-2); }
+  .points li { position: relative; margin: 6px 0; padding-left: 14px; }
+  .points li::before { content: ''; position: absolute; left: 2px; top: 7px; width: 5px; height: 5px; border-radius: 50%; background: var(--ember); }
+  .points b { color: var(--ink); font-weight: 600; }
+  .stepActs { margin-top: 14px; }
+  .stepActs .tryBtns { margin-top: 0; }
+  #guideBack { margin-left: -13px; }
+  .guideFoot { display: flex; justify-content: space-between; margin-top: auto; padding-top: 14px; }
+  /* 示意图：刘海始终是黑色，面板跟着主题走 */
+  .sNotch { position: absolute; top: 0; left: 50%; width: 284px; transform: translateX(-50%); padding: 8px 16px 12px; border-radius: 0 0 20px 20px; background: #000; color: #eef1f6; box-shadow: 0 10px 28px rgba(0,0,0,.35); }
+  .sNotch .sRow { display: flex; align-items: center; gap: 10px; height: 36px; font-size: 13px; }
+  .sNotch .sRow span { margin-left: auto; font-size: 12px; color: rgba(238,241,246,.62); }
+  .sNotch svg { flex: 0 0 auto; }
+  .sBar { display: flex; align-items: center; justify-content: flex-end; gap: 14px; height: 26px; padding: 0 14px; background: rgba(var(--tint),.08); font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .sBar .here { display: grid; place-items: center; width: 24px; height: 20px; border-radius: 6px; background: rgba(var(--tint),.18); }
+  .sPanel { position: absolute; top: 34px; right: 12px; width: 236px; padding: 12px; border-radius: 14px; background: var(--scene-panel); box-shadow: 0 10px 28px rgba(0,0,0,.22), inset 0 0 0 .5px rgba(var(--tint),.16); }
+  .sTabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .sTabs div { padding: 5px 8px 6px; border-radius: 9px; background: rgba(var(--tint),.07); font-size: 11px; line-height: 15px; }
+  .sTabs div.on { box-shadow: inset 0 0 0 1px rgba(var(--tint),.28); }
+  .sTabs b { display: block; font-size: 16px; line-height: 19px; font-weight: 500; color: var(--ink); }
+  .sItem { display: flex; align-items: center; gap: 8px; margin: 10px 2px; font-size: 12px; }
+  .sMeter { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 8px; font-size: 11px; line-height: 20px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .sMeter i { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--running) var(--left), rgba(var(--tint),.14) 0); }
+  .sMeter b { color: var(--ink); font-weight: 600; }
+  .sNote { position: absolute; top: 14px; right: 14px; width: 262px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: var(--scene-panel); box-shadow: 0 10px 28px rgba(0,0,0,.22), inset 0 0 0 .5px rgba(var(--tint),.16); font-size: 12px; line-height: 17px; }
+  .sNote b { display: block; font-weight: 600; }
+  .sNote.later { top: 92px; }
+  .sNote .when { align-self: flex-start; margin-left: auto; font-size: 11px; color: var(--ink-3); white-space: nowrap; }
+  .sField { display: flex; align-items: center; gap: 8px; height: 38px; margin-top: 22px; padding: 0 11px; border-radius: 12px; background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,138,43,.55); font-size: 13px; }
+  .sField::after { content: ''; width: 1.5px; height: 16px; margin-left: -6px; background: #ff8a2b; }
+  .sHint { display: flex; gap: 6px; margin-top: 9px; font-size: 11px; }
+  .sHint span { padding: 1px 8px; border-radius: 999px; background: rgba(255,255,255,.08); color: rgba(238,241,246,.62); }
+  .sHint .when { background: rgba(255,138,43,.22); color: #ffc08a; }
+  .sQuota { position: absolute; inset: 13px 18px; padding: 9px 14px; border-radius: 14px; background: var(--scene-panel); box-shadow: 0 10px 28px rgba(0,0,0,.18), inset 0 0 0 .5px rgba(var(--tint),.16); }
+  .sName { display: flex; justify-content: space-between; font-size: 13px; line-height: 22px; }
+  .sName span { font-size: 12px; color: var(--waiting); }
+  .sMeter + .sName { margin-top: 8px; }
+  .sTools { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3, 1fr); align-content: center; gap: 16px 4px; text-align: center; font-size: 11px; line-height: 16px; color: var(--ink-2); }
+  .sTools .ico { position: relative; width: 36px; height: 36px; margin: 0 auto 5px; }
+  .sTools img { width: 36px; height: 36px; border-radius: 9px; display: block; }
+  .sTools .ico svg { position: absolute; right: -6px; bottom: -5px; padding: 2px; width: 16px; height: 16px; border-radius: 50%; background: #1f9d63; color: #fff; }
+
   @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; animation: none !important; } }
 </style>
 </head>
@@ -323,6 +380,7 @@
     <button class="navItem" data-pane="network"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>网络</button>
     <button class="navItem" data-pane="general"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>通用</button>
     <button class="navItem" data-pane="update"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>更新<span class="dot" id="updateDot" hidden></span></button>
+    <button class="navItem" data-pane="guide"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10 5 7 4.5 3 4.5v14c4 0 7 .5 9 2 2-1.5 5-2 9-2v-14c-4 0-7 .5-9 2zM12 6.5v14"/></svg>使用教程</button>
     <button class="navItem" data-pane="about"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>关于</button>
     <div class="navFoot" id="navVersion"></div>
   </nav>
@@ -350,7 +408,7 @@
           <button class="tryBtn wait" data-try="wait"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="currentColor"/></svg>等你</button>
           <button class="tryBtn done" data-try="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>完成</button>
         </div>
-        <div class="tryLog" id="notchLog"></div>
+        <div class="tryLog" data-trylog></div>
       </div>
 
       <h2>显示</h2>
@@ -397,7 +455,7 @@
           <button class="tryBtn wait" data-try="wait"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="currentColor"/></svg>等你</button>
           <button class="tryBtn done" data-try="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>完成</button>
         </div>
-        <div class="tryLog" id="alertLog"></div>
+        <div class="tryLog" data-trylog></div>
       </div>
 
       <h2>提示音</h2>
@@ -450,6 +508,10 @@
 
       <h2>额度提醒</h2>
       <div class="card">
+        <div class="row">
+          <div class="text"><div class="title" id="l-usedUp">额度用尽和恢复时提醒</div><div class="sub">额度用尽时告诉你几点重置，重置后提醒你可以接着跑；DeepSeek 余额用尽时也会提醒</div></div>
+          <button class="switch" data-key="usedUp" role="switch" aria-labelledby="l-usedUp"></button>
+        </div>
         <div class="row" id="quotaCodexRow">
           <div class="text"><div class="title">Codex 额度</div><div class="sub">5 小时或每周剩余低于这个比例时提醒一次</div></div>
           <div class="seg n4 compact" data-seg="codexLow" role="radiogroup" aria-label="Codex 额度提醒"><i></i>
@@ -462,6 +524,7 @@
           <button class="switch" data-key="dsLowOn" role="switch" aria-labelledby="l-dsLow"></button>
         </div>
       </div>
+      <p class="note2">Cursor 不在本机留下额度记录，暂时提醒不了。DeepSeek 余额要填了 Key 才能提醒：在菜单栏面板里打开显示后，每 10 分钟查一次；没打开时，只在保存 Key 和手动重查时查。</p>
     </section>
 
     <!-- 手上的事 -->
@@ -509,7 +572,7 @@
     <!-- 网络 -->
     <section class="pane" id="pane-network">
       <h1>网络</h1>
-      <p class="lede">任务状态都在本机读取。只有查询 DeepSeek 余额、检查和下载更新需要联网，都走这里选的线路。</p>
+      <p class="lede">任务状态都在本机读取。只有查询 DeepSeek 余额和 Antigravity 额度、检查和下载更新需要联网，都走这里选的线路。</p>
       <div class="card" style="padding:14px">
         <div class="seg" id="proxySeg" role="radiogroup" aria-label="网络线路">
           <i id="proxyThumb"></i>
@@ -619,6 +682,96 @@
       </div>
     </section>
 
+    <!-- 使用教程：第一次打开时先到这一页 -->
+    <section class="pane" id="pane-guide">
+      <h1>使用教程</h1>
+      <div class="seg guideTabs" id="guideTabs" role="tablist" aria-label="教程步骤"><i></i>
+        <button role="tab" data-step="0">刘海</button>
+        <button role="tab" data-step="1">面板</button>
+        <button role="tab" data-step="2">提醒</button>
+        <button role="tab" data-step="3">手上的事</button>
+        <button role="tab" data-step="4">额度</button>
+        <button role="tab" data-step="5">连接</button>
+      </div>
+      <div class="step" role="tabpanel" aria-label="刘海">
+        <div class="scene" aria-hidden="true"><div class="sNotch"><div class="sRow"><svg width="16" height="16" viewBox="0 0 24 24"><use href="#flame" fill="#ff5a36"/></svg>等你<span>在问你，或等你批准</span></div><div class="sRow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5fe3a1" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>完成<span>这一轮做完了</span></div><div class="sRow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#7ea6ff" stroke-width="2.2" stroke-linejoin="round"><use href="#flame"/></svg>在跑<span>正在执行</span></div><div class="sRow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b9bec9" stroke-width="3" stroke-linecap="round"><path d="M8.5 6v12M15.5 6v12"/></svg>待续<span>额度用尽或出错，停在半路</span></div></div></div>
+        <h3>任务的状态，都在刘海上</h3>
+        <ul class="points">
+          <li>鼠标移到刘海上，会<b>展开全部任务</b>；点一下，回到那个对话。</li>
+          <li>在原来的软件里看过的「完成」会自动清掉，也可以点「全部清除」。</li>
+          <li>没有刘海的屏幕，显示在屏幕顶部正中间。</li>
+        </ul>
+        <div class="stepActs">
+          <button class="btn" id="guidePop">让刘海弹一下</button><div class="tryLog" id="guidePopLog"></div>
+        </div>
+      </div>
+      <div class="step" role="tabpanel" aria-label="面板">
+        <div class="scene" aria-hidden="true"><div class="sBar"><span class="here"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#logo"/></svg></span><span>周二 15:04</span></div><div class="sPanel"><div class="sTabs"><div class="on"><b>1</b>等你</div><div><b>2</b>在跑</div><div><b>3</b>完成</div></div><div class="sItem"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="var(--waiting)"/></svg>要不要删除旧的构建目录？</div><div class="sMeter">5 小时<i style="--left:64%"></i><span>剩 <b>64%</b> · 18:06 重置</span></div></div></div>
+        <h3>点菜单栏的火苗，打开面板</h3>
+        <ul class="points">
+          <li>任务按状态分开放，点一下回到那个对话。</li>
+          <li><b>剩余额度</b>也在这里，点「自定义」选要看哪些。</li>
+          <li><b>右键</b>点火苗，可以暂停提醒、记一件事、打开设置。</li>
+        </ul>
+        <div class="stepActs">
+          <button class="btn" id="guidePanel">打开面板</button>
+        </div>
+      </div>
+      <div class="step" role="tabpanel" aria-label="提醒">
+        <div class="scene" aria-hidden="true"><div class="sNote"><svg width="28" height="28" viewBox="0 0 24 24"><use href="#logo"/></svg><div><b>Codex 在等你</b>要不要删除旧的构建目录？</div><span class="when">现在</span></div><div class="sNote later"><svg width="28" height="28" viewBox="0 0 24 24"><use href="#logo"/></svg><div><b>Codex 还在等你</b>要不要删除旧的构建目录？</div><span class="when">10 分钟后</span></div></div>
+        <h3>不用一直盯着，有事会叫你</h3>
+        <ul class="points">
+          <li>等你或完成时，<b>刘海会弹出来，响一声</b>；等你时默认还会发系统通知。</li>
+          <li>一直没处理，默认 10 分钟后再提醒，最多 3 次。</li>
+          <li>声音、通知和间隔，都在左边的「提醒」里改。</li>
+        </ul>
+        <div class="stepActs">
+          <div class="tryBtns">
+            <button class="tryBtn wait" data-try="wait"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="currentColor"/></svg>试一下「等你」</button>
+            <button class="tryBtn done" data-try="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>试一下「完成」</button>
+          </div>
+          <div class="tryLog" data-trylog></div>
+        </div>
+      </div>
+      <div class="step" role="tabpanel" aria-label="手上的事">
+        <div class="scene" aria-hidden="true"><div class="sNotch"><div class="sField"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ff8a2b" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>3点前把报价单发给客户</div><div class="sHint"><span class="when">15:00 提醒你</span><span>回车记下</span></div></div></div>
+        <h3>想到什么，随手记下</h3>
+        <ul class="points">
+          <li>先录一个<b>快捷键</b>，在哪个软件里按都行，回车就记下。</li>
+          <li>写上「3点」「半小时后」「明早」，<b>到点提醒你</b>。</li>
+          <li>没写时间的，默认每 30 分钟催一次，正在做的不催。</li>
+        </ul>
+        <div class="stepActs">
+          <button class="btn" data-go="tasks">去录快捷键</button>
+        </div>
+      </div>
+      <div class="step" role="tabpanel" aria-label="额度">
+        <div class="scene" aria-hidden="true"><div class="sQuota"><div class="sName">Codex<span>额度用尽，今天 20:12 重置</span></div><div class="sMeter">5 小时<i style="--left:0%"></i><span>剩 <b>0%</b> · 今天 20:12</span></div><div class="sMeter">每周<i style="--left:78%"></i><span>剩 <b>78%</b> · 周六 21:53</span></div><div class="sName">Antigravity</div><div class="sMeter">5 小时<i style="--left:46%"></i><span>剩 <b>46%</b> · 今天 18:06</span></div><div class="sMeter">每周<i style="--left:62%"></i><span>剩 <b>62%</b> · 周日 15:44</span></div></div></div>
+        <h3>还剩多少、几点重置，一眼看到</h3>
+        <ul class="points">
+          <li>额度<b>用尽时</b>提醒你，<b>重置后</b>再提醒一次。</li>
+          <li>因为额度停在半路的任务，会放进「待续」。</li>
+          <li>Codex 的任务还有「接着跑」：额度重置后点它，会打开对话、填好「继续」，你按发送就行。没发的草稿会被替换，所以会先问你。</li>
+        </ul>
+        <div class="stepActs">
+          <button class="btn" data-go="general">选要显示的额度</button>
+        </div>
+      </div>
+      <div class="step" role="tabpanel" aria-label="连接">
+        <div class="scene" aria-hidden="true"><div class="sTools" id="guideTools"></div></div>
+        <h3>最后，连上你在用的工具</h3>
+        <ul class="points">
+          <li>用哪个连哪个。没连接的不读取，也不显示。</li>
+          <li>任务只从这台 Mac 上的记录里读，<b>不上传对话内容</b>。</li>
+          <li>连好后，任务就会出现在刘海上。DeepSeek Harness 连完要把它重启一次。</li>
+        </ul>
+      </div>
+      <div class="guideFoot">
+        <button class="btn ghost" id="guideBack">上一步</button>
+        <button class="btn primary" id="guideNext"></button>
+      </div>
+    </section>
+
     <!-- 关于 -->
     <section class="pane" id="pane-about">
       <h1>关于</h1>
@@ -685,7 +838,7 @@
     claude: '显示 Claude Code（桌面版和命令行）的任务',
     codex: '显示 Codex 的任务和额度',
     dsh: '显示 DeepSeek Harness 的任务和等你回答的问题，点一下回到对话',
-    antigravity: '显示 Antigravity 的任务和用量',
+    antigravity: '显示 Antigravity 的任务和额度',
     cursor: '显示 Cursor 的任务；断开时还原 Cursor 的设置',
     grok: '显示 Grok（桌面版和命令行）的任务和额度；断开时删掉添加的设置',
   };
@@ -721,7 +874,7 @@
         claude: '已安装。连接后显示它的任务',
         codex: '已安装。连接后显示它的任务和额度',
         dsh: '已安装。连接时会装一个小插件，重启 DeepSeek Harness 后生效',
-        antigravity: '已安装。连接后显示它的任务和用量，不改动它的设置',
+        antigravity: '已安装。连接后显示它的任务和剩余额度，不改动它的设置',
         cursor: '已安装。连接时会在 Cursor 的设置里加几行（原有设置保留，断开时还原）',
         grok: '已安装。连接时会给 Grok 加一个设置文件（断开时删掉）',
       }[t.id];
@@ -914,10 +1067,10 @@
 
   // Which tools' limits the menu-bar panel shows. Only connected tools can be shown.
   const QUOTA_ROWS = [
-    ['claude', 'Claude Code', '桌面版只在额度用完时提示几点重置'],
+    ['claude', 'Claude Code', '桌面版只在额度用尽时提示几点重置'],
     ['codex', 'Codex', '5 小时和每周的剩余额度，以及重置时间'],
     ['dsh', 'DeepSeek', '账户余额，每 10 分钟查一次（需要先在「连接」里填 API Key）'],
-    ['antigravity', 'Antigravity', '近 5 小时和今天的用量'],
+    ['antigravity', 'Antigravity', '5 小时和每周剩余额度，由 Antigravity 命令行查询'],
     ['cursor', 'Cursor', '当前套餐和近期会话数'],
     ['grok', 'Grok', 'SuperGrok 本期剩余额度和本机用量'],
   ];
@@ -1143,6 +1296,7 @@
     notifyWait: [() => alerts.notify.wait, (v) => { alerts.notify.wait = v; saveAlerts({ notify: { wait: v } }); }],
     notifyDone: [() => alerts.notify.done, (v) => { alerts.notify.done = v; saveAlerts({ notify: { done: v } }); }],
     notifyTitle: [() => alerts.notify.title, (v) => { alerts.notify.title = v; saveAlerts({ notify: { title: v } }); }],
+    usedUp: [() => alerts.usedUp, (v) => { alerts.usedUp = v; saveAlerts({ usedUp: v }); }],
     dsLowOn: [() => alerts.dsLow.on, (v) => { alerts.dsLow.on = v; saveAlerts({ dsLow: { on: v } }); }],
     tasksOn: [() => taskPrefs.on, (v) => { taskPrefs.on = v; saveTasks({ on: v }); }],
     taskNotify: [() => taskPrefs.notify, (v) => { taskPrefs.notify = v; saveTasks({ notify: v }); }],
@@ -1280,15 +1434,19 @@
     wait: { tool: 'codex', toolName: 'Codex', title: 'Codex 在等你', body: '要不要删除旧的构建目录？', plain: 'Codex 有 1 个任务在等你' },
     done: { tool: 'claude', toolName: 'Claude Code', title: 'Claude Code 完成了', body: '重构设置窗口', plain: 'Claude Code 有 1 个任务完成了' },
   };
+  function popNotch(kind) {
+    if (!notch.islandEnabled) return '<span class="no">刘海没弹：刘海提示已关</span>';
+    if (!(kind === 'wait' ? notch.peekWait : notch.autoPeek)) return '<span class="no">刘海没弹：' + (kind === 'wait' ? '等你' : '完成') + '时自动弹出已关</span>';
+    post('/demo?kind=' + kind).catch(() => {});
+    return '<span>刘海弹出 ' + notch.peekSeconds + ' 秒</span>';
+  }
   function runTry(kind, afterAsking) {
     if (!notch || !alerts) return;
     const t = TRY[kind];
     const name = kind === 'wait' ? '等你' : '完成';
     const log = [];
     const no = (text) => log.push('<span class="no">' + esc(text) + '</span>');
-    if (!notch.islandEnabled) no('刘海没弹：刘海提示已关');
-    else if (!(kind === 'wait' ? notch.peekWait : notch.autoPeek)) no('刘海没弹：' + name + '时自动弹出已关');
-    else { post('/demo?kind=' + kind).catch(() => {}); log.push('<span>刘海弹出 ' + notch.peekSeconds + ' 秒</span>'); }
+    log.push(popNotch(kind));
 
     const paused = alerts.pausedUntil > Date.now();
     const toolOff = !alerts.tools[t.tool][kind];
@@ -1315,8 +1473,7 @@
         title: alerts.notify.title ? t.title : t.plain, body: alerts.notify.title ? t.body : '打开 Fire Ring 查看',
       });
     }
-    $('notchLog').innerHTML = log.join('');
-    $('alertLog').innerHTML = log.join('');
+    document.querySelectorAll('[data-trylog]').forEach((el) => { el.innerHTML = log.join(''); });
   }
   document.addEventListener('click', (e) => { const b = e.target.closest('[data-try]'); if (b) runTry(b.dataset.try); });
 
@@ -1405,6 +1562,38 @@
     layoutSegs();
   }
 
+  // ── 使用教程 ───────────────────────────────────────────
+  // 示意图是静态的，按钮是真的：让刘海弹一次、打开面板、去对应的设置页。
+  const guideTabs = [...document.querySelectorAll('#guideTabs [data-step]')];
+  const guideSteps = [...document.querySelectorAll('#pane-guide .step')];
+  let guideAt = 0;
+  function guideStep(next) {
+    guideAt = Math.max(0, Math.min(guideSteps.length - 1, next));
+    $('guideTabs').style.setProperty('--at', guideAt);
+    guideTabs.forEach((b, i) => b.setAttribute('aria-selected', String(i === guideAt)));
+    guideSteps.forEach((s, i) => s.classList.toggle('on', i === guideAt));
+    $('guideBack').style.visibility = guideAt ? '' : 'hidden';
+    $('guideNext').textContent = guideAt < guideSteps.length - 1 ? '下一步' : '去连接';
+    $('pane-guide').scrollTop = 0;
+  }
+  $('guideTabs').addEventListener('click', (e) => { const b = e.target.closest('[data-step]'); if (b) guideStep(Number(b.dataset.step)); });
+  $('guideBack').addEventListener('click', () => guideStep(guideAt - 1));
+  $('guideNext').addEventListener('click', () => {
+    if (guideAt < guideSteps.length - 1) guideStep(guideAt + 1);
+    else show('connect');
+  });
+  $('pane-guide').addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) show(go.dataset.go); });
+  $('guidePanel').addEventListener('click', () => send({ kind: 'openPanel' }));
+  $('guidePop').addEventListener('click', () => { if (notch) $('guidePopLog').innerHTML = popNotch('wait'); });
+  let guideToolsDrawn = '';
+  function renderGuideTools() {
+    const html = info.tools.map((t) => '<div><div class="ico"><img src="logos/' + t.id + '.png" alt="">' +
+      (t.connected ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : '') +
+      '</div>' + esc(t.name) + '</div>').join('');
+    if (html !== guideToolsDrawn) { guideToolsDrawn = html; $('guideTools').innerHTML = html; }
+  }
+  guideStep(0);
+
   // ── 帮助 / 重置 ────────────────────────────────────────
   $('feedback').addEventListener('click', () => {
     const repo = (info && info.update && info.update.repo) || 'SAWYER-F325/Fire-Ring';
@@ -1448,6 +1637,7 @@
         if (!r.ok) throw new Error('HTTP ' + r.status);
         applyTheme('dark');
         send({ kind: 'theme', value: 'dark' });
+        send({ kind: 'resetResume' });
         $('resetSub').textContent = '已恢复默认设置';
         $('resetSub').style.color = 'var(--copper)';
         soundsDrawn = ''; pauseDrawn = ''; toolsDrawn = '';
@@ -1478,6 +1668,7 @@
       alerts = info.config.alerts;
       taskPrefs = info.config.tasks || null;
       renderConnect();
+      renderGuideTools();
       renderNotchAndAlerts();
       renderQuotaSwitches();
       renderNetwork(false);
