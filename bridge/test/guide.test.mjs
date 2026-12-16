@@ -30,3 +30,18 @@ test('教程里写的默认值和实际一样：改了默认值，这页也要�
   assert.deepEqual([alerts.notify.wait, alerts.notify.done], [true, false]);
   assert.ok(guide.includes('等你时默认还会发系统通知'));
 });
+
+test('哪些工具有「待续」，代码和每一处说明写的都一样', () => {
+  const src = (f) => read('bridge/src/' + f);
+  const able = [['Claude Code', 'providers.mjs', /isApiErrorMessage[\s\S]{0,600}s\.stop = \{/], ['Codex', 'providers.mjs', /isUsageLimit\(error\) \? 'limit'/],
+    ['Antigravity', 'provider-antigravity.mjs', /stop = \{ at, reason/], ['Cursor', 'provider-cursor.mjs', /\bstop = \{|\bstop: \{/], ['Grok', 'provider-grok.mjs', /\bstop = \{|\bstop: \{/]];
+  const root = new URL('../../', import.meta.url);
+  const rows = [guide.match(/会放进「待续」（(.*?)）/)[1]];
+  // 开源版里 README 在最外层，本机在 open-source/
+  for (const [cn, f] of [[/^\| 待续 .*$/m, 'README.md'], [/^\| 待续 .*$/m, 'open-source/README.md'], [/^\| On hold .*$/m, 'open-source/README.en.md'], [/^\| On hold .*$/m, 'README.en.md']]) {
+    if (fs.existsSync(new URL(f, root))) rows.push(read(f).match(cn)[0]);
+  }
+  assert.ok(rows.length >= 3);
+  assert.ok(guide.includes('默认先问你；勾了「以后不再问」就直接填'));
+  for (const [name, file, mark] of able) for (const row of rows) assert.equal(row.includes(name), mark.test(src(file)), name + '：' + row);
+});

@@ -410,10 +410,12 @@ function codexReadState() {
 // A conversation opened after the limit was used up is refused without ever
 // getting a reading of its own. The limit is the account's, so the last reading
 // any conversation wrote before the refusal says when it resets.
-const refusalResets = new Map(); // session id + stop time -> ms | null
+const refusalResets = new Map(); // session id + stop time -> { resetsAt, readAt }
+const LOOK_AGAIN_MS = 10 * 60_000;   // when nothing was found
 function accountReset({ id, stop }) {
   const key = id + ':' + stop.at;
-  if (refusalResets.has(key)) return refusalResets.get(key);
+  const known = refusalResets.get(key);
+  if (known && (known.resetsAt || Date.now() - known.readAt < LOOK_AGAIN_MS)) return known.resetsAt;
   let last = null;
   for (const { file, size } of recentFiles(CODEX_ROOT, Infinity, HELD_AGE_MS)) {
     let lines = [];
@@ -431,7 +433,7 @@ function accountReset({ id, stop }) {
     }
   }
   const resetsAt = last ? usedUpReset(last.windows, stop.at) : null;
-  refusalResets.set(key, resetsAt);
+  refusalResets.set(key, { resetsAt, readAt: Date.now() });
   return resetsAt;
 }
 

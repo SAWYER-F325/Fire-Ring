@@ -15,7 +15,7 @@
 | Needs you | Red flame | The agent asked a question, wants a plan approved, or is waiting for permission |
 | Running | Blue flame (flickers) | Working right now, background tasks included |
 | Done | Green check | This turn has finished; open it in its own app and it clears itself |
-| On hold | Grey pause | A used-up limit or an error stopped it halfway; it shows when the limit resets if Fire Ring can tell, and goes away once the task runs again. Claude Code and Codex for now |
+| On hold | Grey pause | A used-up limit or an error stopped it halfway; it shows when the limit resets if Fire Ring can tell, and goes away once the task runs again. Claude Code, Codex and Antigravity for now (Antigravity’s untitled command line runs are not listed) |
 
 ## What it does
 

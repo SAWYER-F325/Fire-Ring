@@ -4,9 +4,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { follow, forgetOthers } from './log-follow.mjs';
 import { antigravityUsage } from './antigravity-usage.mjs';
 import { windowOf } from './window.mjs';
+import { stopShows } from './status.mjs';
 
 let DatabaseSync = null;
 try {
@@ -18,6 +20,9 @@ try {
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const STALE_MS = 20 * 60 * 1000;
 const MAX_ROWS = 32;
+// A task its usage limit stopped stays listed until after the reset, a week at most.
+const HELD_AGE_MS = 8.5 * 24 * 60 * 60 * 1000;
+const HELD_ROWS = 200;
 const TAIL_BYTES = 48 * 1024;
 const ANTIGRAVITY_BUNDLE = 'com.google.antigravity';
 
@@ -95,6 +100,94 @@ function readWaitingFromTranscript(root, id) {
   return waiting;
 }
 
+/**
+ * Opens a database of Antigravity's without leaving anything beside it: an
+ * ordinary read-only open creates -wal and -shm files when there are none.
+ * With nothing waiting in a -wal the file itself is complete.
+ */
+function openQuietly(file) {
+  let pending = false;
+  try { pending = fs.statSync(file + '-wal').size > 0; } catch { /* none */ }
+  if (pending) return new DatabaseSync(file, { readOnly: true });
+  const url = pathToFileURL(file);
+  url.searchParams.set('immutable', '1');
+  try {
+    return new DatabaseSync(url, { readOnly: true });
+  } catch (error) {
+    // Node before 22.15 takes only a path; builds from source may use one.
+    if (error.code !== 'ERR_INVALID_ARG_TYPE') throw error;
+    return new DatabaseSync(file, { readOnly: true });
+  }
+}
+
+const UNIT_MS = { d: 24 * 60 * 60_000, h: 60 * 60_000, m: 60_000, s: 1000 };
+/** "3h54m47s" in ms. */
+function waitMs(text) {
+  let wait = 0;
+  for (const [, n, unit] of text.matchAll(/(\d+)([dhms])/g)) wait += Number(n) * UNIT_MS[unit];
+  return wait;
+}
+
+// Every conversation is a database of steps. A turn cut short ends in an error
+// step (one that is retried is followed by others), with the reason in its text.
+const ERROR_STEP = 17;
+
+/** A step's time (ms): its metadata opens with { 1: { 1: seconds, 2: nanos } }. */
+function stepTime(metadata) {
+  const b = Buffer.from(metadata || []);
+  if (b[0] !== 0x0a || b[2] !== 0x08) return null;
+  let seconds = 0;
+  for (let i = 3, scale = 1; i < b.length; i++, scale *= 128) {
+    seconds += (b[i] & 127) * scale;
+    if (!(b[i] & 128)) return seconds * 1000;
+  }
+  return null;
+}
+
+const stopCache = new Map(); // conversation database -> { key, stop }
+
+/** Which group's limits (see GROUPS in antigravity-usage.mjs) a model counts against. */
+const groupOf = (model) => (/^gemini/i.test(model) ? 'gemini' : '3p');
+
+/** Where a conversation's own files are: the CLI keeps its apart, listed together with the app's. */
+function homeOf(id) {
+  const root = agyHome();
+  const cli = path.join(path.dirname(root), 'antigravity-cli');
+  return fs.existsSync(path.join(cli, 'conversations', id + '.db')) ? cli : root;
+}
+
+/**
+ * { at, reason, resetsAt, scope } when the conversation's last turn was cut short
+ * by an error, else null. `scope`: the model group that was refused, if it says.
+ */
+function readStop(root, id, updatedAt) {
+  const file = path.join(root, 'conversations', id + '.db');
+  const stamp = (f) => { try { const st = fs.statSync(f); return st.mtimeMs + ':' + st.size; } catch { return ''; } };
+  const key = stamp(file) + '|' + stamp(file + '-wal');
+  const known = stopCache.get(file);
+  if (known && known.key === key) return known.stop;
+  let stop = null;
+  let db;
+  try {
+    db = openQuietly(file);
+    const last = db.prepare('SELECT step_type, metadata, step_payload FROM steps ORDER BY idx DESC LIMIT 1').get();
+    if (last && last.step_type === ERROR_STEP) {
+      const text = Buffer.from(last.step_payload || []).toString('latin1');
+      const at = stepTime(last.metadata) || updatedAt;
+      const limit = /quota reached\b/i.test(text);
+      const left = limit && /Resets in ((?:\d+[dhms])+)/i.exec(text);
+      const model = limit && /"model":\s*"([^"]+)"/.exec(text);
+      stop = { at, reason: limit ? 'limit' : 'error', resetsAt: left ? at + waitMs(left[1]) : null, scope: model ? groupOf(model[1]) : null };
+    }
+  } catch {
+    return known ? known.stop : null;   // being written, or not there
+  } finally {
+    try { db?.close(); } catch { /* ignore */ }
+  }
+  stopCache.set(file, { key, stop });
+  return stop;
+}
+
 export function readAntigravitySessions(now = Date.now()) {
   if (!DatabaseSync) return [];
   const root = agyHome();
@@ -104,17 +197,19 @@ export function readAntigravitySessions(now = Date.now()) {
   let rows = [];
   let db;
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true });
+    db = openQuietly(dbPath);
     rows = db.prepare(`
-      SELECT conversation_id, title, status, source, workspace_uris,
-             not_fully_idle, killed, nesting_depth, parent_conversation_id,
-             last_modified_time
+      SELECT * FROM (SELECT conversation_id, title, status, source, workspace_uris,
+             not_fully_idle, killed, last_modified_time,
+             -- the app's and the CLI's are counted apart, so that many runs of one never hide the other's
+             ROW_NUMBER() OVER (PARTITION BY source = 'CORTEX_TRAJECTORY_SOURCE_CLI' ORDER BY last_modified_time DESC) AS place
       FROM conversation_summaries
       WHERE nesting_depth = 0
         AND (parent_conversation_id = '' OR parent_conversation_id IS NULL)
-      ORDER BY last_modified_time DESC
-      LIMIT ?
-    `).all(MAX_ROWS);
+        -- untitled headless CLI sub-invocations (e.g. \`agy -p\` called by another agent)
+        AND NOT (source = 'CORTEX_TRAJECTORY_SOURCE_CLI' AND TRIM(title) = '')
+      ) WHERE place <= ? ORDER BY last_modified_time DESC
+    `).all(HELD_ROWS);
   } catch {
     return [];
   } finally {
@@ -126,17 +221,17 @@ export function readAntigravitySessions(now = Date.now()) {
     const id = String(row.conversation_id || '');
     if (!id) continue;
     const updatedAt = Date.parse(row.last_modified_time) || 0;
-    if (!updatedAt || now - updatedAt > MAX_AGE_MS) continue;
+    if (!updatedAt || now - updatedAt > HELD_AGE_MS) continue;
+    const held = row.place > MAX_ROWS || now - updatedAt > MAX_AGE_MS;
     const rawTitle = String(row.title || '').trim();
-    const source = String(row.source || '');
-    // Skip untitled headless CLI sub-invocations (e.g. `agy -p` called by another agent).
-    if (source === 'CORTEX_TRAJECTORY_SOURCE_CLI' && !rawTitle) continue;
-
     const cwd = parseWorkspace(row.workspace_uris);
     const killed = Boolean(row.killed);
     const active = !killed && (row.status === 'CASCADE_RUN_STATUS_RUNNING' || Boolean(row.not_fully_idle));
+    const home = homeOf(id);
+    const stop = active || killed ? null : readStop(home, id, updatedAt);
+    if (held && !(stop?.reason === 'limit' && stopShows({ stop }, undefined, now))) continue;
     const stale = active && now - updatedAt >= STALE_MS;
-    const waiting = !killed && readWaitingFromTranscript(root, id);
+    const waiting = !killed && readWaitingFromTranscript(home, id);
     const running = active && !stale && !waiting;
 
     out.push({
@@ -148,7 +243,8 @@ export function readAntigravitySessions(now = Date.now()) {
       cwd,
       running,
       waiting,
-      quietEnd: killed || stale,
+      quietEnd: killed || stale || stop !== null,
+      stop,
       stale,
       updatedAt,
       open: { kind: 'app', value: ANTIGRAVITY_BUNDLE },
@@ -189,7 +285,6 @@ const LOG_NAME = /^cli-(\d{4})(\d\d)\d\d_\d{6}\.log$/;
 const LOG_MAX_AGE_MS = 8 * DAY_MS;   // a weekly quota can last a week
 const REFUSAL_MATCH_MS = 5 * 60_000;
 const LOGS_PER_DIR = 300;   // the CLI opens one per run
-const UNIT_MS = { d: DAY_MS, h: 60 * 60_000, m: 60_000, s: 1000 };
 const agyLogDirs = () => [
   path.join(agyHome(), 'log'),
   path.join(path.dirname(agyHome()), 'antigravity-cli', 'log'),
@@ -202,9 +297,7 @@ const REFUSAL_LOG = {
     const m = line.includes('quota reached') && REFUSAL.exec(line);
     if (!m) return;
     const [, month, day, hour, minute, second, left] = m;
-    let wait = 0;
-    for (const [, n, unit] of left.matchAll(/(\d+)([dhms])/g)) wait += Number(n) * UNIT_MS[unit];
-    s.refusals = [{ month: Number(month), day: Number(day), hour: Number(hour), minute: Number(minute), second: Number(second), wait }];
+    s.refusals = [{ month: Number(month), day: Number(day), hour: Number(hour), minute: Number(minute), second: Number(second), wait: waitMs(left) }];
   },
   result: (s) => s.refusals,
 };

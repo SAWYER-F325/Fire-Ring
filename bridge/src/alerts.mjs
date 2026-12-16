@@ -10,6 +10,7 @@ import { resumeUrl } from './status.mjs';
 export const MAX_REMINDERS = 3;
 const QUOTA_CHECK_MS = 5_000;
 const SAME_WINDOW_MS = 10 * 60_000;
+const SAME_REFUSAL_MS = 90_000;          // 不同来源说的同一次拒绝，重置时间都来自服务器，只差几十秒
 const SETTLE_MS = 8_000;   // 额度刚用完时，正在跑的任务要几秒才陆续停下
 const NEWS_MS = 2 * 60_000;
 const RECOVER_GRACE_MS = 30_000;         // 重置时间每次读到会差几十秒，晚一点再说「恢复了」
@@ -180,9 +181,42 @@ export function createAlerts({
   // 同一个额度窗口的重置时间，每次读到会差几秒；相差不多就当同一个，不重复提醒。
   const sameWindow = (a, b) => a === b || (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < SAME_WINDOW_MS);
 
+  // Antigravity 两组模型各有额度，可能前后脚重置。分不清是哪组的时候，要对得更紧。
+  const sameRefusal = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < SAME_REFUSAL_MS;
+  // 被额度停下的任务自己写着是哪一组、几点重置。比额度读数新的以它为准：'antigravity:gemini' → 重置时间。
+  let taskWaits = new Map();
+  function readTaskWaits(tools, sessions, t) {
+    const out = new Map();
+    const tool = tools.find((q) => q.id === 'antigravity');
+    // 读数只管它包含的那几组；看不出是哪组的任务，要每一组都读到才作数。
+    const covers = (scope) => (tool.windows || []).some((w) => w.group === scope);
+    const readAt = (scope) => (tool.source === 'cli' && (scope ? covers(scope) : Object.keys(GROUPS).every(covers)) ? tool.observedAt ?? Infinity : 0);
+    const listed = (tool?.windows || []).filter((w) => w.group && w.leftPercent <= 0).map((w) => ['antigravity:' + w.group, w.resetsAt]);
+    for (const { provider, stop } of tool ? sessions : []) {
+      if (provider !== 'antigravity' || stop?.reason !== 'limit' || !(stop.resetsAt > t) || stop.at <= readAt(stop.scope)) continue;
+      // 没写明是哪组，但和某一组读到的、或在等的时刻对得上的，就是那一组。
+      const same = [...listed, ...resetting].find(([key, at]) => key.startsWith('antigravity:') && sameRefusal(at, stop.resetsAt));
+      const own = stop.scope ? 'antigravity:' + stop.scope : same ? same[0] : 'antigravity';
+      out.set(own, Math.max(out.get(own) || 0, stop.resetsAt));
+    }
+    return out;
+  }
+  // 同一个工具里别的模型组在等的时刻。
+  const groupWaits = (id, own) => [...resetting, ...taskWaits].filter(([key]) => key !== own && key.startsWith(id + ':')).map(([, ms]) => ms);
+  // 记下在等哪一刻重置。同一次拒绝，知道是哪一组的就记在那一组上。
+  function waitUntil(own, until) {
+    const [id, scope] = own.split(':');
+    const known = resetting.get(own);
+    const merge = scope && sameRefusal(resetting.get(id), until);
+    if (!until || (!merge && sameWindow(known, until) && until - known < SAME_REFUSAL_MS)) return;
+    if (!scope && [...resetting].some(([key, at]) => key.startsWith(id + ':') && sameRefusal(at, until))) return;
+    if (merge) resetting.delete(id);
+    resetting.set(own, until);
+    saveResetting();
+  }
   // Antigravity 的拒绝先从日志里读到（不知道是哪组模型，记在 'antigravity' 上），查到各组
   // 剩余后才知道是哪一组。重置时间对得上的是同一次，只说一遍。
-  const saidAs = (own, mark) => Number.isFinite(mark) && [...fired].some(([key, at]) => sameWindow(at, mark)
+  const saidAs = (own, mark) => Number.isFinite(mark) && [...fired].some(([key, at]) => sameRefusal(at, mark)
     && (own.includes(':') ? key === own.split(':')[0] + ':used:scoped' : key.startsWith(own + ':') && key.split(':')[2] === 'used'));
 
   // 额度：变低时提醒一次，用完时再提醒一次。同一个窗口只提醒一遍，重置后重新算。
@@ -199,11 +233,19 @@ export function createAlerts({
     const send = (title, body, more = {}) => push('quota', { sound: alerts.sounds.wait, notify: true, title, plain: title, body, ...more });
 
     const tools = quotas();
+    taskWaits = readTaskWaits(tools, sessions, t);
+    // 先把这次读到还在用尽的各组记下，下面才知道哪组还没恢复。
+    for (const q of tools.flatMap(limitScopes)) {
+      const own = q.id + ':' + q.scope;
+      const out = q.scope ? usedUpLimits(q) : [];
+      if (out.length) waitUntil(own, Math.max(taskWaits.get(own) || 0, ...out.map((l) => l.resetsAt || 0)));
+    }
+    taskWaits = readTaskWaits(tools, sessions, t);   // 知道各组在等什么之后，再对一遍没写明是哪组的
     for (const tool of tools) {
       const at = resetting.get(tool.id);
       const groups = limitScopes(tool);
       if (at === undefined || !groups[0].scope) continue;
-      if (groups.some((g) => usedUpLimits(g).some((l) => sameWindow(l.resetsAt, at)))) {
+      if (groups.some((g) => usedUpLimits(g).some((l) => sameRefusal(l.resetsAt, at)))) {
         resetting.delete(tool.id);   // 查清是哪一组了，由那一组接着等
         saveResetting();
       } else if (t >= at) checkRecovered(tool, tool.id, TOOL_NAME[tool.id], [], sessions, t, send);
@@ -212,13 +254,12 @@ export function createAlerts({
     for (const [own, at] of [...resetting]) {
       const [id, scope] = own.split(':');
       const tool = tools.find((q) => q.id === id);
-      if (!scope || !tool || t < at || limitScopes(tool).some((g) => g.scope === scope)) continue;
-      const until = usedUpLimits(tool).map((l) => l.resetsAt);
-      if (until.some((ms) => sameWindow(ms, at))) continue;   // 日志里的同一次，马上就到点
-      if (until.length) {
-        resetting.delete(own);   // 又被拒绝了，还用不了：跟着日志里那次等
-        saveResetting();
-      } else checkRecovered({ ...tool, scope }, own, TOOL_NAME[id] + ' 的 ' + (GROUPS[scope]?.[0] || scope), [], sessions, t, send);
+      if (!scope || !tool || t < at || taskWaits.has(own) || limitScopes(tool).some((g) => g.scope === scope)) continue;
+      const logged = limitScopes(tool)[0].scope ? [] : usedUpLimits(tool).map((l) => l.resetsAt);
+      if (logged.some((ms) => sameRefusal(ms, at))) continue;   // 日志里的同一次，马上就到点
+      // 日志里还有一次更晚的拒绝，看不出是哪组：可能就是这组，先等着。
+      if (!logged.every((ms) => groupWaits(id, own).some((other) => sameRefusal(ms, other)))) continue;
+      checkRecovered({ ...tool, scope }, own, TOOL_NAME[id] + ' 的 ' + (GROUPS[scope]?.[0] || scope), [], sessions, t, send);
     }
     for (const q of tools.flatMap(limitScopes)) {
       const all = usedUpLimits(q);
@@ -240,7 +281,9 @@ export function createAlerts({
       const fresh = out.filter((l) => isNew(own + ':used:' + l.kind, l.resetsAt) && !saidAs(own, l.resetsAt));
       if (fresh.length && alerts.usedUp && primedHere) {
         const last = out.reduce((a, b) => ((b.resetsAt || 0) > (a.resetsAt || 0) ? b : a));
-        const stopped = sessions.filter((s) => s.provider === q.id && (s.limitHidden || (s.stop && s.stop.reason === 'limit' && (s.stop.resetsAt ?? t + 1) > t))).length;
+        const stopped = sessions.filter((s) => s.provider === q.id && (s.limitHidden || (s.stop && s.stop.reason === 'limit' && (s.stop.resetsAt ?? t + 1) > t
+          // Antigravity 只数写明是被这一组停下的；只有日志、不知道是哪组时按重置时间对。
+          && (q.id !== 'antigravity' || (q.scope ? s.stop.scope === q.scope : out.some((l) => sameRefusal(l.resetsAt, s.stop.resetsAt))))))).length;
         send(name + (USED_UP_NAME[last.kind] || ' 额度') + '用尽',
           (stopped ? stopped + ' 个任务停下了，' : '') + (last.resetsAt ? resetAt(last.resetsAt, t) + ' 重置' : '暂时跑不了新任务'));
       }
@@ -257,6 +300,7 @@ export function createAlerts({
           w.resetsAt ? resetAt(w.resetsAt, t) + ' 重置' : '');
       }
     }
+    for (const [own, until] of taskWaits) waitUntil(own, until);   // 没有读数的那组
     quotaPrimed = true;
 
     const reading = providers.dsh ? deepseekBalance() : null;
@@ -282,33 +326,41 @@ export function createAlerts({
   // 几项一起用尽的，等最晚的那项也重置了才算恢复。
   function checkRecovered(q, own, name, all, sessions, t, send) {
     const { alerts } = config();
-    if (all.length) {
-      const until = Math.max(...all.map((l) => l.resetsAt || 0));
-      if (!until || (resetting.has(own) && sameWindow(resetting.get(own), until))) return;
-      // 那一组已经在等了（读数过期，又只剩日志）。
-      if (!q.scope && [...resetting].some(([key, at]) => key.startsWith(own + ':') && sameWindow(at, until))) return;
-      resetting.set(own, until);
-      saveResetting();
+    // 看不出是哪组的那次到点了，日志里剩下的都写明是别的组：照样往下说。
+    const due = q.id === 'antigravity' && !q.scope && resetting.get(own) <= t && !taskWaits.has(own)
+      && all.every((l) => groupWaits(q.id, own).some((ms) => sameRefusal(ms, l.resetsAt)));
+    if ((all.length && !due) || taskWaits.has(own)) {
+      waitUntil(own, Math.max(taskWaits.get(own) || 0, ...all.map((l) => l.resetsAt || 0)));
       return;
     }
     if (!resetting.has(own)) return;
-    const late = t - resetting.get(own);
+    // 又有任务被拒绝了，看不出是哪组：可能就是这组，先等着。那次到点时一起说（见下）。
+    if (q.scope && (resetting.get(q.id) <= t
+      || (taskWaits.has(q.id) && !groupWaits(q.id, own).some((ms) => sameRefusal(ms, taskWaits.get(q.id)))))) return;
+    const until = resetting.get(own);
+    const late = t - until;
     // 还没到点就又能用了（加购了额度，或官方提前重置）：是你正在用才读得到，不用再说。
     if (late < 0 && q.state !== 'ok') return;
     // App 第一次来取提醒之前发的会被当成旧的跳过，所以第一次检查先不说。
     if (!quotaPrimed || (late >= 0 && late < RECOVER_GRACE_MS)) return;
     resetting.delete(own);
+    // 看不出恢复的是哪组，而另一组还在等：只说有一项。都到点了就一起说，不再各说一遍。
+    const partly = q.id === 'antigravity' && !q.scope && groupWaits(q.id, own).some((ms) => ms > t);
+    if (q.id === 'antigravity' && !q.scope && !partly) for (const key of [...resetting.keys()]) if (key.startsWith(own + ':')) resetting.delete(key);
     saveResetting();
     // Antigravity 是主动查的：提前恢复了你不一定知道，照样说。
     if ((late < 0 && q.source !== 'cli') || late > RECOVER_LATE_MS || !alerts.usedUp) return;
     const mine = sessions.filter((s) => s.provider === q.id);
-    const left = mine.filter((s) => s.status === 'stopped' && s.stop && s.stop.reason === 'limit').sort((a, b) => b.stop.at - a.stop.at);
-    if (!q.scope && !left.length && mine.some((s) => s.status === 'running')) return;   // 已经接着跑了
+    const left = mine.filter((s) => s.status === 'stopped' && s.stop && s.stop.reason === 'limit'
+      && (q.id !== 'antigravity' || (q.scope ? s.stop.scope === q.scope : s.stop.scope && s.stop.resetsAt < until + SAME_REFUSAL_MS))).sort((a, b) => b.stop.at - a.stop.at);
+    if (q.id !== 'antigravity' && !left.length && mine.some((s) => s.status === 'running')) return;   // 已经接着跑了
     const [latest] = left;
-    const plainBody = !left.length ? '可以重新跑了' : left.length === 1 ? '有 1 个任务可以接着跑，点一下回到对话' : left.length + ' 个任务可以接着跑，点一下回到最近的一个';
-    send(name + ' 额度恢复了',
+    // 看不出停下的是不是这一组：不说有几个任务，点通知仍打开 Antigravity。
+    const unsure = q.id === 'antigravity' ? mine.find((s) => s.status === 'stopped' && s.stop?.reason === 'limit' && !s.stop.scope && !(s.stop.resetsAt > t)) : null;
+    const plainBody = !left.length ? (partly ? '可以回去试试停下的任务' : '可以重新跑了') : left.length === 1 ? '有 1 个任务可以接着跑，点一下回到对话' : left.length + ' 个任务可以接着跑，点一下回到最近的一个';
+    send(name + (partly ? ' 有一项额度恢复了' : ' 额度恢复了'),
       left.length === 1 && latest.title ? '可以接着跑「' + latest.title + '」，点一下回到对话' : plainBody,
-      { sound: alerts.sounds.done, session: latest ? latest.id : null, resume: latest ? resumeUrl(latest) : null, plainBody });
+      { sound: alerts.sounds.done, session: (latest ?? unsure)?.id ?? null, resume: latest ? resumeUrl(latest) : null, plainBody });
   }
 
   return {

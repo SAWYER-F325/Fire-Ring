@@ -456,11 +456,189 @@ test('Antigravity 的模型组用尽后命令行一直查不到：到点照样�
   }
 });
 
-test('Antigravity 到点时日志里又有一次更晚的拒绝：先不说恢复，等那次过了再说', () => {
-  const { step, titles } = follow(agyCli(100));
+test('Antigravity 到点时日志里还有一次更晚的拒绝：写明是同一组就跟着那次等，否则各说各的', () => {
+  for (const sameGroup of [true, false]) {
+    const quotas = [agyCli(100)];
+    const { a, tick } = setup({}, { quotas });
+    const later = T0 + 3 * HOUR;
+    const sessions = [s('x', 'stopped', { provider: 'antigravity', stop: { at: T0, reason: 'limit', resetsAt: later, scope: sameGroup ? 'gemini' : '3p' } })];
+    const step = (q, ms) => { quotas[0] = q; tick(ms); a.observe(sessions); tick(9000); a.observe(sessions); };
+    const recovered = () => a.latest().events.map((e) => e.title).filter((x) => x.includes('恢复'));
+    a.observe(sessions);
+    step(agyCli(0, T0 + HOUR), 6000);
+    step(agyLog(later), HOUR + 60_000);
+    assert.deepEqual(recovered(), sameGroup ? [] : ['Antigravity 的 Gemini 模型 额度恢复了']);
+    step(agyNone, 2 * HOUR);
+    assert.equal(recovered().length, sameGroup ? 1 : 2);
+    assert.equal(a.latest().events.at(-1).session, 'x');
+  }
+});
+
+test('Antigravity 两组模型分开数：各组只说自己停下的任务，看不出是哪组的不算', () => {
+  const until = T0 + HOUR;
+  const both = (g, c) => ({ ...agyCli(100), windows: [['gemini', 'Gemini 模型', g, until], ['3p', 'Claude 和 GPT 模型', c, T0 + 3 * HOUR]].map(([group, groupName, left, at]) =>
+    ({ kind: 'weekly', group, groupName, groupShort: group, leftPercent: left, resetsAt: left < 100 ? at : null, reset: false })) });
+  const quotas = [both(100, 100)];
+  const { a, tick } = setup({}, { quotas });
+  const stop = (id, resetsAt, scope) => s(id, 'stopped', { provider: 'antigravity', stop: { at: T0, reason: 'limit', resetsAt, scope } });
+  const sessions = [stop('gemini-task', until, 'gemini'), stop('claude-task', T0 + 3 * HOUR, '3p'), stop('unsaid', until, null)];
+  const step = (q, ms) => { quotas[0] = q; tick(ms); a.observe(sessions); tick(9000); a.observe(sessions); return a.latest().events.at(-1); };
+  a.observe(sessions);
+  assert.match(step(both(0, 100), 6000).body, /^1 个任务停下了/);
+  step(both(0, 0), 6000);
+  let last = step(both(100, 0), HOUR + 60_000);
+  assert.deepEqual([last.title, last.session, last.resume ?? null], ['Antigravity 的 Gemini 模型 额度恢复了', 'gemini-task', null]);
+  // Gemini 的任务还留在「待续」里，后恢复的另一组不再算它
+  last = step(both(100, 100), 2 * HOUR);
+  assert.deepEqual([last.title, last.session], ['Antigravity 的 Claude 和 GPT 模型 额度恢复了', 'claude-task']);
+  assert.equal(last.body, '可以接着跑「任务 claude-task」，点一下回到对话');
+});
+
+// 一步一步走：读数、过多久、这时有哪些任务。返回到这时为止的「恢复」提醒。
+const agyWalk = (sessions = []) => {
+  const quotas = [agyCli(100)];
+  const { a, tick } = setup({}, { quotas });
+  a.observe(sessions);
+  return (q, ms, now = sessions) => {
+    quotas[0] = q; tick(ms); a.observe(now); tick(9000); a.observe(now);
+    return a.latest().events.filter((e) => e.title.includes('恢复'));
+  };
+};
+const agyStop = (id, at, resetsAt, scope) => s(id, 'stopped', { provider: 'antigravity', stop: { at, reason: 'limit', resetsAt, scope } });
+
+test('Antigravity 读数还停在旧窗口，同组新任务又被拒绝、重置更晚：不提前说恢复', () => {
+  const step = agyWalk();
+  const old = (over) => ({ ...agyCli(over ? 100 : 0, T0 + HOUR), observedAt: T0 });
+  step(old(false), 6000);
+  const fresh = [agyStop('new', T0 + 50 * 60_000, T0 + 5 * HOUR, 'gemini')];
+  step(old(false), 50 * 60_000, fresh);
+  assert.deepEqual(step(old(true), 20 * 60_000, fresh), []);
+  const [e, ...more] = step(old(true), 4 * HOUR, fresh);
+  assert.deepEqual([e.title, e.session, more.length], ['Antigravity 的 Gemini 模型 额度恢复了', 'new', 0]);
+});
+
+test('Antigravity 两组只差 4 分钟重置、只剩后一组的日志：两组都说到', () => {
+  const later = T0 + HOUR + 4 * 60_000;
+  // 有任务写明后一组在等：各说各的
+  const known = agyWalk([agyStop('c', T0, later, '3p')]);
+  known(agyCli(0, T0 + HOUR), 6000);
+  assert.deepEqual(known(agyLog(later), HOUR + 30_000).map((e) => e.title), ['Antigravity 的 Gemini 模型 额度恢复了']);
+  const both = known(agyNone, 5 * 60_000);
+  assert.deepEqual([both.length, both[1].title, both[1].session], [2, 'Antigravity 的 Claude 和 GPT 模型 额度恢复了', 'c']);
+  // 看不出日志是哪一组：等它也过了，合起来说一次
+  const unknown = agyWalk();
+  unknown(agyCli(0, T0 + HOUR), 6000);
+  assert.deepEqual(unknown(agyLog(later), HOUR + 30_000), []);
+  assert.deepEqual(unknown(agyNone, 5 * 60_000).map((e) => e.title), ['Antigravity 额度恢复了']);
+});
+
+test('Antigravity 只有任务自己写着几点重置：到点也提醒；看不出是哪组的，点通知仍打开 Antigravity', () => {
+  for (const scope of ['gemini', null]) {
+    const step = agyWalk([agyStop('only', T0, T0 + HOUR, scope)]);
+    assert.deepEqual(step(agyNone, 6000), []);
+    const [e, ...more] = step(agyNone, HOUR + 60_000);
+    assert.deepEqual([e.session, more.length], ['only', 0]);
+  }
+  const step = agyWalk([agyStop('unsaid', T0, T0 + HOUR, null)]);
   step(agyCli(0, T0 + HOUR), 6000);
-  step(agyLog(T0 + 3 * HOUR), HOUR);
-  assert.equal(titles().some((x) => x.includes('恢复')), false);
-  step(agyNone, 2 * HOUR);
-  assert.equal(titles().filter((x) => x.includes('恢复')).length, 1);
+  const [e, ...more] = step(agyCli(100), HOUR + 60_000);
+  assert.deepEqual([e.title, e.session, e.body, more.length], ['Antigravity 的 Gemini 模型 额度恢复了', 'unsaid', '可以重新跑了', 0]);
+});
+
+test('Antigravity 读数停在旧窗口，新任务没写是哪组：也不提前说恢复', () => {
+  const step = agyWalk();
+  const old = (over) => ({ ...agyCli(over ? 100 : 0, T0 + HOUR), observedAt: T0 });
+  step(old(false), 6000);
+  const fresh = [agyStop('new', T0 + 50 * 60_000, T0 + 3 * HOUR, null)];
+  step(old(false), 50 * 60_000, fresh);
+  assert.deepEqual(step(old(true), 20 * 60_000, fresh), []);
+  assert.deepEqual(step(old(true), 2 * HOUR, fresh).map((e) => [e.title, e.session]), [['Antigravity 额度恢复了', 'new']]);
+});
+
+test('Antigravity 日志先到、任务随后写明是同一组：只说一次', () => {
+  const later = T0 + HOUR + 4 * 60_000;
+  const step = agyWalk();
+  step(agyCli(0, T0 + HOUR), 6000);
+  step(agyLog(later), 60_000);
+  const known = [agyStop('g', T0 + 60_000, later, 'gemini')];
+  step(agyLog(later), 60_000, known);
+  assert.deepEqual(step(agyNone, HOUR + 10 * 60_000, known).map((e) => [e.title, e.session]), [['Antigravity 的 Gemini 模型 额度恢复了', 'g']]);
+});
+
+test('Antigravity 较新的读数只有另一组：这一组任务自己写的重置时间照样算', () => {
+  const only3p = { ...agyCli(100), observedAt: T0 + 30 * 60_000 };
+  only3p.windows = only3p.windows.filter((w) => w.group === '3p');
+  const step = agyWalk([agyStop('g', T0, T0 + HOUR, 'gemini')]);
+  step(only3p, 6000);
+  assert.deepEqual(step(only3p, HOUR + 60_000).map((e) => e.session), ['g']);
+});
+
+// 三轮审查都在这里找到漏洞，所以随机走几千遍：两组额度先后用尽、数据时有时无。
+test('Antigravity 随机演练：不提前说恢复、不重复、不漏报', () => {
+  const MIN = 60_000;
+  for (let seed = 1; seed <= 3000; seed++) {
+    let x = seed * 7919;
+    const rnd = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const pickOf = (list) => list[Math.floor(rnd() * list.length)];
+    // 每组被拒绝一到两次；第二次在第一次重置前后，重置更晚
+    const refusals = [];
+    for (const scope of rnd() < 0.5 ? ['gemini'] : ['gemini', '3p']) {
+      let at = Math.round((1 + rnd() * 20) * MIN);
+      let until = at + Math.round((30 + rnd() * 90) * MIN);
+      refusals.push({ scope, at, until, said: rnd() < 0.8 });
+      if (rnd() < 0.5) {
+        at = until + Math.round((rnd() * 20 - 10) * MIN);
+        until = Math.max(until, at) + Math.round((20 + rnd() * 90) * MIN);
+        refusals.push({ scope, at, until, said: rnd() < 0.8 });
+      }
+    }
+    // 两组恰好同一分钟重置、其中一个又没写明的，本机没法分清。
+    if (refusals.some((r) => !r.said && refusals.some((o) => o.scope !== r.scope && Math.abs(o.until - r.until) < 1.5 * MIN))) continue;
+    const limitedUntil = (scope, t) => Math.max(0, ...refusals.filter((r) => r.scope === scope && r.at <= t && r.until > t).map((r) => r.until));
+    const quotas = [agyCli(100)];
+    let writes = 0;
+    const { a, tick } = setup({}, { quotas, onWaitingReset: () => { writes += 1; } });
+    a.observe([]);
+    let t = 0;
+    let reading = null;   // 命令行上一次查到的：{ at, groups, until }
+    let mode = pickOf(['cli', 'stale', 'none']);
+    const end = Math.max(...refusals.map((r) => r.until)) + 20 * MIN;
+    const said = [];
+    let seen = a.latest().seq;
+    while (t < end) {
+      t += 30_000; tick(30_000);
+      if (rnd() < 0.02) mode = pickOf(['cli', 'stale', 'none']);
+      if (mode === 'cli' && (!reading || t - reading.at >= 10 * MIN)) {
+        reading = { at: t, groups: rnd() < 0.8 ? ['gemini', '3p'] : [pickOf(['gemini', '3p'])], until: { gemini: limitedUntil('gemini', t), '3p': limitedUntil('3p', t) } };
+      }
+      const logged = Math.max(0, ...refusals.filter((r) => r.at <= t && r.until > t).map((r) => r.until));
+      const sessions = refusals.map((r, i) => [r, i]).filter(([r]) => r.at <= t)
+        .map(([r, i]) => agyStop('task' + i, T0 + r.at, T0 + r.until, r.said ? r.scope : null));
+      if (mode !== 'none' && reading) {
+        quotas[0] = { id: 'antigravity', state: 'ok', source: 'cli', observedAt: T0 + reading.at, windows: reading.groups.map((group) => {
+          const out = reading.until[group] > t;
+          return { kind: 'five_hour', group, groupName: group, groupShort: group, leftPercent: out ? 0 : 100, resetsAt: out ? T0 + reading.until[group] : null, reset: !out };
+        }) };
+      } else quotas[0] = logged ? agyLog(T0 + logged) : agyNone;
+      a.observe(sessions);
+      for (const e of a.latest().events.filter((event) => event.seq > seen)) {
+        if (!e.title.includes('恢复')) continue;
+        const where = '种子 ' + seed + '，第 ' + t / MIN + ' 分钟「' + e.title + '」 ' + JSON.stringify(refusals.map((r) => ({ ...r, at: r.at / MIN, until: r.until / MIN })));
+        const scope = /Gemini|gemini/.test(e.title) ? 'gemini' : /3p|Claude/.test(e.title) ? '3p' : null;
+        for (const g of scope ? [scope] : e.title.includes('有一项') ? [] : ['gemini', '3p']) assert.ok(limitedUntil(g, t) <= t + 1.5 * MIN, '说早了：' + where);
+        if (e.session) assert.ok(refusals[Number(e.session.slice(4))].until <= t + 1.5 * MIN || !scope, '任务还不能跑：' + where);
+        said.push({ t, scope, where });
+      }
+      seen = a.latest().seq;
+    }
+    const log = '种子 ' + seed + ' ' + JSON.stringify({ refusals: refusals.map((r) => ({ ...r, at: r.at / MIN, until: r.until / MIN })), said: said.map((e) => [e.t / MIN, e.scope]) });
+    assert.ok(said.length <= refusals.length, '重复：' + log);
+    assert.ok(writes <= 8 * refusals.length, '反复改写状态 ' + writes + ' 次：' + log);
+    for (const scope of new Set(refusals.map((r) => r.scope))) {
+      // 没写明是哪组的，两次混在一起时本机分不清，只要求不早报、不重复。
+      if (refusals.some((r) => r.scope === scope && !r.said)) continue;
+      const last = Math.max(...refusals.filter((r) => r.scope === scope).map((r) => r.until));
+      assert.ok(said.some((e) => e.t >= last - 1.5 * MIN && (e.scope === scope || !e.scope)), '漏了 ' + scope + '：' + log);
+    }
+  }
 });

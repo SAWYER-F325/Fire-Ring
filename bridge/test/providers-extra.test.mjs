@@ -214,3 +214,83 @@ test('Antigravity, Cursor, and Grok quota readers return local real-time usage a
   assert.equal(gq.extras[0].label, 'Grok Build');
   assert.equal(gq.localUsage.fiveHour.totalTokens, 54000);
 });
+
+// 用户本机 2026-12-05 的真实格式：最后一步类型 17，metadata 开头是时间，正文里有原因。
+const agyStep = (type, atMs, text = '') => {
+  const varint = (n) => { const out = []; for (; n > 127; n = Math.floor(n / 128)) out.push((n % 128) | 128); return [...out, n]; };
+  const time = [8, ...varint(Math.floor(atMs / 1000)), 16, 1];
+  return [type, Buffer.from([10, time.length, ...time, 24, 5]), Buffer.concat([Buffer.from([0x22, 0xff, 0x67]), Buffer.from(text), Buffer.from([0x52, 0])])];
+};
+const AGY_LIMIT = 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h54m47s.{ "metadata": { "model": "gemini-4-carbon-high" } }';
+function agyConversation(id, { title = id, ago = 60_000, status = 'CASCADE_RUN_STATUS_IDLE', source = '', root = agyRoot, steps }) {
+  const list = new DatabaseSync(path.join(agyRoot, 'conversation_summaries.db'));
+  list.prepare('INSERT OR REPLACE INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?)')
+    .run(id, title, status, source, '', 0, 0, 0, '', new Date(Date.now() - ago).toISOString());
+  list.close();
+  fs.mkdirSync(path.join(root, 'conversations'), { recursive: true });
+  const file = path.join(root, 'conversations', id + '.db');
+  fs.rmSync(file, { force: true });
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode=WAL; CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer, metadata blob, step_payload blob)');
+  steps.forEach((step, i) => db.prepare('INSERT INTO steps VALUES (?,?,?,?)').run(i, ...step));
+  db.close();
+}
+const agyOf = (id) => readAntigravitySessions().find((s) => s.id === id);
+
+test('Antigravity 被额度停在半路：算待续，带上几点重置；继续之后就清掉', async () => {
+  const { stopShows } = await import('../src/status.mjs');
+  const at = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+  const resetsAt = at + (3 * 3600 + 54 * 60 + 47) * 1000;
+  agyConversation('stop-limit', { steps: [agyStep(15, at - 5000), agyStep(17, at, AGY_LIMIT)] });
+  const s = agyOf('stop-limit');
+  assert.deepEqual(s.stop, { at, reason: 'limit', resetsAt, scope: 'gemini' });
+  assert.deepEqual([s.running, s.quietEnd, stopShows(s)], [false, true, true]);
+  // 别的错误
+  agyConversation('stop-error', { steps: [agyStep(17, at, 'Agent execution terminated due to error.')] });
+  assert.deepEqual(agyOf('stop-error').stop, { at, reason: 'error', resetsAt: null, scope: null });
+  // 出错后自己重试、又接着跑完的，和还在重试的，都不算
+  agyConversation('stop-limit', { steps: [agyStep(17, at, AGY_LIMIT), agyStep(15, at + 1000)] });
+  assert.deepEqual([agyOf('stop-limit').stop, agyOf('stop-limit').quietEnd], [null, false]);
+  agyConversation('stop-error', { status: 'CASCADE_RUN_STATUS_RUNNING', steps: [agyStep(17, at, 'API error (attempt 1)')] });
+  assert.deepEqual([agyOf('stop-error').stop, agyOf('stop-error').running], [null, true]);
+  // 读的时候不在 Antigravity 的文件夹里留下东西
+  assert.deepEqual(fs.readdirSync(path.join(agyRoot, 'conversations')).filter((n) => !n.endsWith('.db')), []);
+});
+
+test('Antigravity 每周额度停住几天的还在列表里，普通的旧对话不列；命令行跑得多也不挤掉桌面版的', () => {
+  const DAY = 24 * 60 * 60_000;
+  const at = Date.now() - 3 * DAY;
+  agyConversation('week-held', { ago: 3 * DAY, steps: [agyStep(17, at, AGY_LIMIT.replace('3h54m47s', '4d2h'))] });
+  agyConversation('week-old', { ago: 3 * DAY, steps: [agyStep(15, at)] });
+  agyConversation('week-gone', { ago: 3 * DAY, steps: [agyStep(17, at, AGY_LIMIT)] });
+  for (let i = 0; i < 40; i++) agyConversation('titled-' + i, { source: 'CORTEX_TRAJECTORY_SOURCE_CLI', ago: 1000, root: path.join(home, 'antigravity-cli'), steps: [agyStep(15, Date.now())] });
+  const ids = readAntigravitySessions().map((s) => s.id);
+  assert.deepEqual(['week-held', 'week-old', 'week-gone', 'stop-error'].map((id) => ids.includes(id)), [true, false, false, true]);
+});
+
+test('Antigravity 有标题的命令行对话，文件在另一个文件夹里，也认得出待续；每组模型分得清', () => {
+  const at = Date.now() - 60_000;
+  const cli = { source: 'CORTEX_TRAJECTORY_SOURCE_CLI', ago: 500, root: path.join(home, 'antigravity-cli') };
+  agyConversation('cli-stop', { ...cli, steps: [agyStep(17, at, AGY_LIMIT.replace('gemini-4-carbon-high', 'claude-opus'))] });
+  agyConversation('cli-unsaid', { ...cli, steps: [agyStep(17, at, AGY_LIMIT.replace(/\{.*/, ''))] });
+  assert.deepEqual([agyOf('cli-stop').stop.scope, agyOf('cli-unsaid').stop.scope], ['3p', null]);
+});
+
+test('Antigravity 正在写的对话也读得到最新一步', () => {
+  const at = Date.now() - 60_000;
+  agyConversation('writing', { steps: [agyStep(15, at)] });
+  assert.equal(agyOf('writing').stop, null);
+  const writer = new DatabaseSync(path.join(agyRoot, 'conversations', 'writing.db'));
+  try {
+    writer.prepare('INSERT INTO steps VALUES (?,?,?,?)').run(1, ...agyStep(17, at, AGY_LIMIT));
+    assert.equal(agyOf('writing').stop?.reason, 'limit');   // 还在 -wal 里，没并进主文件
+    writer.prepare('INSERT INTO steps VALUES (?,?,?,?)').run(2, ...agyStep(15, at));
+    assert.equal(agyOf('writing').stop, null);
+  } finally { writer.close(); }
+});
+
+test('旧一点的 Node 打不开带参数的地址时，退回普通只读打开', () => {
+  const src = fs.readFileSync(new URL('../src/provider-antigravity.mjs', import.meta.url), 'utf8');
+  assert.match(src, /ERR_INVALID_ARG_TYPE'\) throw error;\s+return new DatabaseSync\(file, \{ readOnly: true \}\)/);
+  assert.throws(() => new DatabaseSync({}, { readOnly: true }), { code: 'ERR_INVALID_ARG_TYPE' });
+});

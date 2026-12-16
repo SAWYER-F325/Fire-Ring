@@ -524,7 +524,7 @@
           <button class="switch" data-key="dsLowOn" role="switch" aria-labelledby="l-dsLow"></button>
         </div>
       </div>
-      <p class="note2">Cursor 不在本机留下额度记录，暂时提醒不了。DeepSeek 余额要填了 Key 才能提醒：在菜单栏面板里打开显示后，每 10 分钟查一次；没打开时，只在保存 Key 和手动重查时查。</p>
+      <p class="note2">读不到 Cursor 的额度时，不会提醒。DeepSeek 余额要填了 Key 才能提醒：在菜单栏面板里打开显示后，每 10 分钟查一次；没打开时，只在保存 Key 和手动重查时查。</p>
     </section>
 
     <!-- 手上的事 -->
@@ -750,8 +750,8 @@
         <h3>还剩多少、几点重置，一眼看到</h3>
         <ul class="points">
           <li>额度<b>用尽时</b>提醒你，<b>重置后</b>再提醒一次。</li>
-          <li>因为额度停在半路的任务，会放进「待续」。</li>
-          <li>Codex 的任务还有「接着跑」：额度重置后点它，会打开对话、填好「继续」，你按发送就行。没发的草稿会被替换，所以会先问你。</li>
+          <li>因为额度停在半路的任务，会放进「待续」（Claude Code、Codex 和 Antigravity；没有标题的命令行对话不列）。</li>
+          <li>Codex 的任务还有「接着跑」：额度重置后点它，会打开对话、填好「继续」，你按发送就行。没发的草稿会被替换，所以默认先问你；勾了「以后不再问」就直接填。</li>
         </ul>
         <div class="stepActs">
           <button class="btn" data-go="general">选要显示的额度</button>
