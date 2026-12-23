@@ -8,7 +8,7 @@ import { parseClaude } from '../src/providers.mjs';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-ring-'));
 let n = 0;
 function transcript(records) {
-  const file = path.join(dir, 'session-' + (n += 1) + '.jsonl');
+  const file = path.join(dir, 's' + (n += 1) + '.jsonl');
   fs.writeFileSync(file, records.map((r) => JSON.stringify({ sessionId: 's' + n, ...r })).join('\n'));
   return parseClaude(file);
 }

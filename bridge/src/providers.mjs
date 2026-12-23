@@ -510,7 +510,16 @@ function claudeLine(s, line) {
   } catch {
     return;
   }
-  if (record.sessionId) s.sessionId = record.sessionId;
+  if (record.sessionId && record.sessionId !== s.sessionId) {
+    // A fork starts as a copy of another conversation, down to its ids. What that
+    // one was waiting for or had running in the background is not the fork's.
+    if (s.sessionId) {
+      s.background.clear();
+      s.backgroundCalls.clear();
+      Object.assign(s, { turn: 'closed', stop: null, limitedUntil: 0, pendingAsk: null, blockedOnUser: false });
+    }
+    s.sessionId = record.sessionId;
+  }
   if (record.cwd) s.cwd = record.cwd;
   if (record.timestamp) {
     const at = Date.parse(record.timestamp);
@@ -577,7 +586,10 @@ function claudeLine(s, line) {
 function claudeResult(s, file) {
   if (s.lines === 0) return null;
   const { cwd, title, customTitle, entrypoint, turn, updatedAt, limitedUntil, stop, pendingAsk, blockedOnUser, background } = s;
-  const sessionId = s.sessionId || path.basename(file, '.jsonl');
+  // The file's name is the conversation's own id. A fork nobody has written in yet
+  // still carries the original's id on every line: none of those turns are its own.
+  const sessionId = path.basename(file, '.jsonl');
+  const copied = Boolean(s.sessionId) && s.sessionId !== sessionId;
 
   const open = entrypoint === 'claude-desktop'
     ? { kind: 'app', value: CLAUDE_DESKTOP_BUNDLE }
@@ -599,12 +611,12 @@ function claudeResult(s, file) {
     title: customTitle || title || (cwd ? path.basename(cwd) : 'Claude 会话'),
     project: cwd,
     cwd,
-    running: (turn === 'open' && !blocked && !asking) || backgroundOnly,
-    quietEnd: (turn === 'interrupted' && !backgroundOnly) || blocked,
+    running: !copied && ((turn === 'open' && !blocked && !asking) || backgroundOnly),
+    quietEnd: copied || (turn === 'interrupted' && !backgroundOnly) || blocked,
     // Cut short by an error, and nothing has started it again since.
-    stop: stop && !backgroundOnly && (turn === 'interrupted' || blocked) ? stop : null,
-    backgroundOnly,
-    waiting: waitingOnUser,
+    stop: stop && !copied && !backgroundOnly && (turn === 'interrupted' || blocked) ? stop : null,
+    backgroundOnly: backgroundOnly && !copied,
+    waiting: waitingOnUser && !copied,
     updatedAt,
     open,
   };

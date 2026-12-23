@@ -34,7 +34,10 @@ export function createTracker({
   return {
     update(sessions) {
       const at = now();
-      const byId = new Map(sessions.map((s) => [s.id, s]));
+      // Should one id ever be listed twice, it is running if either is. Taking them
+      // in turn would see it start and end on every read, and ring each time.
+      const byId = new Map();
+      for (const s of sessions) if (!byId.get(s.id)?.running) byId.set(s.id, s);
       let dirty = false;
       const ended = new Set();
 
