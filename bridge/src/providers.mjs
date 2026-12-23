@@ -43,9 +43,6 @@ const CLAUDE_DESKTOP_BUNDLE = 'com.anthropic.claudefordesktop';
 // The desktop app keeps one metadata file per conversation, keyed by its own
 // local_ id. That id, not the transcript's, is what its deep link accepts.
 const DESKTOP_SESSIONS_ROOT = path.join(HOME, 'Library', 'Application Support', 'Claude', 'claude-code-sessions');
-const DESKTOP_RESCAN_MS = 0;   // every refresh: opening a conversation should clear it at once
-let desktopIndex = new Map();
-let desktopScannedAt = 0;
 const desktopFiles = new Map(); // file -> { mtime, entry }
 
 function desktopSessionFiles(dir, depth = 0, out = []) {
@@ -63,10 +60,9 @@ function desktopSessionFiles(dir, depth = 0, out = []) {
   return out;
 }
 
+// Reads the whole folder: call it once per refresh, not per conversation. Every
+// refresh does, so that opening a conversation in the app clears it at once.
 function desktopSessions() {
-  const now = Date.now();
-  if (now - desktopScannedAt < DESKTOP_RESCAN_MS) return desktopIndex;
-  desktopScannedAt = now;
   const next = new Map();
   for (const file of desktopSessionFiles(DESKTOP_SESSIONS_ROOT)) {
     try {
@@ -82,13 +78,12 @@ function desktopSessions() {
       /* being rewritten; the next scan picks it up */
     }
   }
-  desktopIndex = next;
-  return desktopIndex;
+  return next;
 }
 
-function linkToDesktop(session) {
+function linkToDesktop(session, desktopById) {
   if (session.open?.kind !== 'app') return session;
-  const desktop = desktopSessions().get(session.id);
+  const desktop = desktopById.get(session.id);
   if (!desktop) return session;
   return {
     ...session,
@@ -618,11 +613,12 @@ function claudeResult(s, file) {
 export function readClaudeSessions() {
   const out = [];
   const files = listedFiles(CLAUDE_ROOT, 'rate_limit_info');
+  const desktopById = desktopSessions();
   forgetOthers(CLAUDE, files);
   for (const { file, mtime, size, held } of files) {
     const session = follow(CLAUDE, file, mtime, size);
     if (!session || (held && !stillHeld(session))) continue;
-    out.push({ ...linkToDesktop(settle(session, mtime)), updatedAt: session.updatedAt || mtime });
+    out.push({ ...linkToDesktop(settle(session, mtime), desktopById), updatedAt: session.updatedAt || mtime });
   }
   return out;
 }

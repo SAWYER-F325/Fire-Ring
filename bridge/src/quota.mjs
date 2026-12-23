@@ -277,18 +277,18 @@ export function limitScopes(q) {
   });
 }
 
+// A used-up limit does not mean these have stopped.
+// Antigravity's limits are per model group; the other models may still be working.
+// Codex and Claude Code write in each conversation when the limit stopped it, and
+// a turn under way elsewhere can still finish, so its own record decides.
+const MAY_STILL_RUN = ['antigravity', 'codex', 'claude'];
+
 /** Platforms with a window used up right now; their sessions cannot be running. */
 export function exhaustedProviders(now = Date.now()) {
-  const out = new Set();
-  // Every connected tool counts here, whether or not its limits are shown.
-  for (const q of connectedQuota(now)) {
-    // Antigravity's limits are per model group; the other models may still be working.
-    // Codex and Claude Code write in each conversation when the limit stopped it, and
-    // a turn under way elsewhere can still finish, so its own record decides.
-    if (['antigravity', 'codex', 'claude'].includes(q.id)) continue;
-    if (usedUpLimits(q).length) out.add(q.id);
-  }
-  return out;
+  // Every connected tool counts here, whether or not its limits are shown. This
+  // runs on every refresh, so limits it has no use for are not read at all.
+  const tools = connectedQuota(now, { skip: MAY_STILL_RUN });
+  return new Set(tools.filter((q) => usedUpLimits(q).length).map((q) => q.id));
 }
 
 /** DeepSeek is billed per token: its account balance, not time windows. */
@@ -296,15 +296,16 @@ export function readDeepSeekQuota(now = Date.now()) {
   return { id: 'dsh', name: 'DeepSeek', kind: 'balance', windows: [], ...deepseekBalance(now) };
 }
 
-/** Limits of every connected tool, for Fire Ring's own use. */
-export function connectedQuota(now = Date.now(), { maxAge } = {}) {
+/** Limits of every connected tool, for Fire Ring's own use; those in `skip` are not read. */
+export function connectedQuota(now = Date.now(), { maxAge, skip = [] } = {}) {
   const { providers } = readConfig();
+  const wanted = (id) => providers[id] && !skip.includes(id);
   return [
-    providers.claude ? readClaudeQuota(now) : null,
-    providers.codex ? readCodexQuota(now) : null,
-    providers.antigravity ? readAntigravityQuota(now, { maxAge }) : null,
-    providers.cursor ? readCursorQuota(now) : null,
-    providers.grok ? readGrokQuota(now) : null,
+    wanted('claude') ? readClaudeQuota(now) : null,
+    wanted('codex') ? readCodexQuota(now) : null,
+    wanted('antigravity') ? readAntigravityQuota(now, { maxAge }) : null,
+    wanted('cursor') ? readCursorQuota(now) : null,
+    wanted('grok') ? readGrokQuota(now) : null,
   ].filter(Boolean);
 }
 

@@ -176,6 +176,7 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
                   let quoted = String(data: data, encoding: .utf8) else { return }
             self?.callJS("window.__openSession && window.__openSession(\(quoted)[0])")
         }
+        AlertCenter.shared.openPanel = { [weak self] in self?.openPanelFromNotification() }
         startFullscreenWatch()
         // 提前把设置页加载好，第一次打开时直接是毛玻璃
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.preferences.prepare() }
@@ -591,6 +592,11 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         }
     }
 
+    /// 点了系统通知：面板已经开着就留着，不能像点图标那样把它关掉。
+    private func openPanelFromNotification() {
+        if !settings.isOpen { togglePanelFromNotch() }
+    }
+
     // MARK: 右键菜单
 
     private static let bridgeURL = "http://127.0.0.1:47821"
@@ -843,7 +849,7 @@ final class SettingsPanel {
     private var tweenFrom: CGFloat = 340
     private var tweenStart: CFTimeInterval = 0
     private var anchorX: CGFloat = 160
-    private var isOpen = false
+    private(set) var isOpen = false
     private var isOpening = false
     private var clickMonitors: [Any] = []
     private weak var anchorButton: NSStatusBarButton?

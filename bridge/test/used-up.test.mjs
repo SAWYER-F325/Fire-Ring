@@ -67,4 +67,6 @@ test('终端里的 Claude 状态栏还有余量，但别处刚被拒：按用完
   fs.writeFileSync(path.join(project, 'a.jsonl'), JSON.stringify({ type: 'assistant', isApiErrorMessage: true, timestamp: new Date().toISOString(),
     apiErrorParams: { rate_limit_info: { status: 'rejected', resetsAt, rateLimitType: 'five_hour' } } }) + '\n');
   assert.deepEqual(usedUpLimits(readClaudeQuota()), [{ kind: 'five_hour', resetsAt: resetsAt * 1000 }]);
+  // Claude 的对话自己会写明是不是被额度停下的，不按工具一刀切。
+  assert.equal(exhaustedProviders().has('claude'), false);
 });

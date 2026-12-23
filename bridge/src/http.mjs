@@ -865,7 +865,7 @@ export function startStateServer(port = STATE_PORT) {
       case '/deepseek/key': {
         if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
         if (param('clear') === '1') {
-          deleteKey().then(() => { publish(); json({ ok: true, hasKey: false }); }).catch(fail);
+          deleteKey().then((gone) => { publish(); return gone ? json({ ok: true, hasKey: false }) : json({ ok: false, error: '没能从钥匙串删除' }, 500); }).catch(fail);
           return;
         }
         readJsonBody(req).then(async (body) => {

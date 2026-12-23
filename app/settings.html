@@ -37,7 +37,6 @@
     --nav-on: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.08)); --nav-on-ink: #eef1f6;
     --nav-on-shadow: inset 0 1px 0 rgba(255,255,255,.22);
     --scene: radial-gradient(90% 120% at 20% 0%, rgba(255,122,43,.26), transparent 60%), radial-gradient(80% 110% at 100% 100%, rgba(76,141,255,.20), transparent 60%), rgba(255,255,255,.05); --scene-panel: #232329;
-    --glyph-claude: #e8a083; --glyph-dsh: #9aaeff; --glyph-antigravity: #7bc7ff; --glyph-cursor: #b49cff; --glyph-grok: #eef1f6;
     --liquid: cubic-bezier(.2,.8,.2,1);
     --spring: linear(0, 0.058, 0.194, 0.361, 0.529, 0.679, 0.802, 0.897, 0.964, 1.007, 1.032, 1.044, 1.046, 1.042, 1.035, 1.028, 1.02, 1.013, 1.008, 1);
     --fire-fill: linear-gradient(90deg, #ffd84a, #ff8a2b);
@@ -70,7 +69,6 @@
     --card-shadow: 0 1px 2px rgba(40,45,120,.05), 0 8px 24px rgba(40,45,120,.06), inset 0 0 0 .5px rgba(255,255,255,.75), inset 0 0 0 1px rgba(40,45,120,.06);
     --nav-on: #5249e0; --nav-on-ink: #ffffff; --nav-on-shadow: 0 8px 20px -10px rgba(82,73,224,.8);
     --scene: radial-gradient(90% 120% at 10% 0%, rgba(255,170,110,.42), transparent 60%), radial-gradient(80% 110% at 100% 100%, rgba(129,140,248,.40), transparent 60%), rgba(255,255,255,.5); --scene-panel: #fbfbff;
-    --glyph-claude: #a94a26; --glyph-dsh: #3346b8; --glyph-antigravity: #1665b8; --glyph-cursor: #5a38b8; --glyph-grok: #14152b;
   }
   @media (prefers-color-scheme: light) {
     :root[data-theme="system"] {
@@ -100,7 +98,6 @@
     --card-shadow: 0 1px 2px rgba(40,45,120,.05), 0 8px 24px rgba(40,45,120,.06), inset 0 0 0 .5px rgba(255,255,255,.75), inset 0 0 0 1px rgba(40,45,120,.06);
     --nav-on: #5249e0; --nav-on-ink: #ffffff; --nav-on-shadow: 0 8px 20px -10px rgba(82,73,224,.8);
     --scene: radial-gradient(90% 120% at 10% 0%, rgba(255,170,110,.42), transparent 60%), radial-gradient(80% 110% at 100% 100%, rgba(129,140,248,.40), transparent 60%), rgba(255,255,255,.5); --scene-panel: #fbfbff;
-    --glyph-claude: #a94a26; --glyph-dsh: #3346b8; --glyph-antigravity: #1665b8; --glyph-cursor: #5a38b8; --glyph-grok: #14152b;
     }
   }
   * { box-sizing: border-box; }
@@ -150,13 +147,7 @@
   .row .text { flex: 1; min-width: 0; }
   .row .title { font-size: 14px; line-height: 20px; font-weight: 500; }
   .row .sub { font-size: 12px; line-height: 17px; color: var(--ink-2); }
-  .glyph { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
-  .glyph.claude { background: rgba(217,119,87,.18); color: var(--glyph-claude); }
-  .glyph.codex { background: rgba(var(--tint),.10); color: var(--ink); }
-  .glyph.dsh { background: rgba(77,107,254,.20); color: var(--glyph-dsh); }
-  .glyph.antigravity { background: rgba(66,153,255,.18); color: var(--glyph-antigravity); }
-  .glyph.cursor { background: rgba(139,92,246,.18); color: var(--glyph-cursor); }
-  .glyph.grok { background: rgba(var(--tint),.12); color: var(--glyph-grok); }
+  .toolLogo { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 8px; display: block; }
 
   .pill { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11px; white-space: nowrap; }
   .pill.ok { color: var(--copper); background: rgba(var(--done-rgb),.12); }
@@ -214,6 +205,7 @@
   .steps code { padding: 0 4px; border-radius: 4px; background: rgba(var(--tint),.08); color: var(--ink); }
   .fine { margin-top: 2px; font-size: 11px; line-height: 16px; color: var(--ink-3); }
   .err { margin-top: 6px; font-size: 12px; color: var(--waiting); min-height: 17px; }
+  .err:empty, .tryLog:empty { display: none; }
   .route { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--ink-2); }
   .led { width: 7px; height: 7px; border-radius: 50%; background: var(--copper); box-shadow: 0 0 8px rgba(var(--done-rgb),.6); }
   .led.bad { background: var(--waiting); box-shadow: 0 0 8px rgba(var(--waiting-rgb),.6); }
@@ -303,7 +295,7 @@
 
   /* ── 使用教程 ───────────────────────────────────────────── */
   #pane-guide { display: flex; flex-direction: column; }
-  #pane-guide h1 { margin-bottom: 12px; }
+  #pane-guide h1, #pane-about h1 { margin-bottom: 12px; }
   .seg.guideTabs { flex: 0 0 auto; grid-template-columns: repeat(6, 1fr); }
   .guideTabs i { width: calc((100% - 4px) / 6); transform: translateX(calc(100% * var(--at, 0))); }
   .guideTabs button { padding: 0; white-space: nowrap; }
@@ -777,7 +769,7 @@
       <h1>关于</h1>
       <div class="card" style="display:flex;align-items:center;gap:14px;padding:16px">
         <svg width="44" height="44" viewBox="0 0 24 24" style="filter:drop-shadow(0 0 14px rgba(255,122,43,.55))"><use href="#logo"/></svg>
-        <div><div class="wordmark" style="font-size:20px">Fire Ring</div><div class="sub" style="color:var(--ink-2);font-size:12px" id="aboutVersion">—</div></div>
+        <div><div class="wordmark" style="font-size:20px;line-height:26px">Fire Ring</div><div class="sub" style="color:var(--ink-2);font-size:12px" id="aboutVersion">—</div></div>
       </div>
       <h2>本机</h2>
       <div class="card"><dl class="kv" id="aboutKv"></dl></div>
@@ -811,6 +803,7 @@
   function show(next) {
     if (!$('pane-' + next)) next = 'connect';
     pane = next;
+    dropConfirm();
     document.querySelectorAll('.navItem').forEach((b) => b.classList.toggle('on', b.dataset.pane === next));
     document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.id === 'pane-' + next));
     if (next === 'network') requestAnimationFrame(moveProxyThumb);
@@ -823,13 +816,10 @@
   window.__jump = (section) => {
     show(section);
   };
-  window.__onShow = () => { refresh(); send({ kind: 'notifyStatus' }); };
+  window.__onShow = () => { dropConfirm(); refresh(); send({ kind: 'notifyStatus' }); };
 
   // ── connections ────────────────────────────────────────
-  const GLYPH = {
-    claude: ['claude', 'C'], codex: ['codex', '◎'], dsh: ['dsh', 'D'],
-    antigravity: ['antigravity', 'A'], cursor: ['cursor', 'Cu'], grok: ['grok', 'G'],
-  };
+  const toolLogo = (t) => '<img class="toolLogo" src="logos/' + esc(t.id) + '.png" alt="" aria-hidden="true">';
   const pill = (kind, text) => '<span class="pill ' + kind + '">' + esc(text) + '</span>';
 
   // One row per tool: connected or not, and a button to change it. A tool
@@ -851,7 +841,6 @@
     grok: '这台 Mac 上没找到 Grok',
   };
   function toolRow(t) {
-    const [cls, letter] = GLYPH[t.id] || ['codex', '?'];
     let sub;
     let right;
     if (t.connected) {
@@ -880,11 +869,14 @@
       }[t.id];
       right = pill('off', '未连接') + ' <button class="btn small primary" data-provider="' + t.id + '" data-on="1">连接</button>';
     }
-    return '<div class="row"><div class="glyph ' + cls + '">' + letter + '</div><div class="text"><div class="title">' + esc(t.name) +
-      '</div><div class="sub" id="sub-' + t.id + '">' + esc(sub) + '</div></div>' + right + '</div>';
+    return '<div class="row">' + toolLogo(t) + '<div class="text"><div class="title">' + esc(t.name) +
+      '</div><div class="sub" id="sub-' + t.id + '"' + (toolErrors[t.id] ? ' style="color:var(--waiting)">' + esc(toolErrors[t.id].text) : '>' + esc(sub)) + '</div></div>' + right + '</div>';
   }
 
+  // 没成功的原因一直留着，直到再点一次，或连接状态后来变了；页面每隔几秒会重画，不能只写在画面上。
+  const toolErrors = {};   // id -> { text, was 点的时候连着没有 }
   function renderConnect() {
+    for (const t of info.tools) if (toolErrors[t.id] && Boolean(t.connected) !== toolErrors[t.id].was) delete toolErrors[t.id];
     $('tools').innerHTML = info.tools.map(toolRow).join('');
     renderDeepSeek();
   }
@@ -902,6 +894,15 @@
     unknown: ['off', '暂无数据'],
     no_key: ['off', '未填 Key'],
   };
+  let dsConfirm = false;   // 点过一次「删除 Key」，等你确认；'busy' 是正在删
+  let dsFailed = '';       // 没能删掉的原因
+  // 离开这一页或重新打开设置：没点「确定」的确认和旧的失败提示都收掉。
+  function dropConfirm() {
+    if (dsConfirm === 'busy' || !(dsConfirm || dsFailed)) return;
+    dsConfirm = false;
+    dsFailed = '';
+    if (info) renderDeepSeek();
+  }
   function renderDeepSeek() {
     const tool = info.tools.find((t) => t.id === 'dsh');
     $('deepseekBox').hidden = !(tool && tool.connected);
@@ -909,6 +910,7 @@
     const d = info.deepseek || {};
     const card = $('deepseekCard');
     if (!d.hasKey) {
+      dsFailed = '';
       if (card.dataset.mode === 'form') return;   // keep what is being typed
       card.dataset.mode = 'form';
       card.innerHTML =
@@ -933,7 +935,10 @@
           : d.state === 'offline' ? '断网模式下不查询' : '在菜单栏打开 DeepSeek 额度后，每 10 分钟查一次';
     card.innerHTML = '<div style="display:flex;align-items:center;gap:10px"><div class="text" style="flex:1"><div class="title" style="font-size:14px">API Key 已保存</div>' +
       '<div class="sub" style="color:var(--ink-2);font-size:12px">' + esc(text) + '</div></div>' + pill(kind, label) + '</div>' +
-      '<div class="actions" style="margin-top:12px"><button class="btn small" id="dsRecheck">重新查询</button><button class="btn small danger" id="dsDelete">删除 Key</button></div><div class="err" id="dsErr"></div>';
+      '<div class="actions" style="margin-top:12px">' + (dsConfirm === 'busy' ? '<button class="btn small" disabled>正在删除…</button>' : dsConfirm
+        ? '<button class="btn small danger solid" id="dsDrop">确定删除</button><button class="btn small" id="dsKeep">取消</button>'   // 「取消」落在刚点过的位置，连点两下不会误删
+        : '<button class="btn small" id="dsRecheck">重新查询</button><button class="btn small danger" id="dsDelete">删除 Key</button>') +
+      '</div><div class="err" id="dsErr">' + esc(dsFailed || (dsConfirm ? '删除后看不到余额；想再用，要去 DeepSeek 新建一个 Key' : '')) + '</div>';
   }
   async function saveDeepSeekKey() {
     const input = $('dsKey');
@@ -960,12 +965,21 @@
     if (id === 'dsCreate') send({ kind: 'openURL', url: 'https://platform.deepseek.com/api_keys' });
     if (id === 'dsSave') saveDeepSeekKey();
     if (id === 'dsRecheck') {
+      dsFailed = '';
       event.target.disabled = true;
       await post('/deepseek/recheck').catch(() => {});
       refresh();
     }
-    if (id === 'dsDelete') {
-      await post('/deepseek/key?clear=1').catch(() => {});
+    if (id === 'dsDelete' || id === 'dsKeep') {
+      dsConfirm = id === 'dsDelete';
+      dsFailed = '';
+      renderDeepSeek();
+    }
+    if (id === 'dsDrop') {
+      dsConfirm = 'busy';
+      renderDeepSeek();
+      dsFailed = await post('/deepseek/key?clear=1').then((r) => (r.ok ? '' : '没能删除，请再试一次'), () => '没能删除，请再试一次');
+      dsConfirm = false;
       $('deepseekCard').dataset.mode = '';
       refresh();
     }
@@ -977,13 +991,13 @@
     if (toggle) {
       toggle.disabled = true;
       const id = toggle.dataset.provider;
+      delete toolErrors[id];
       try {
         const r = await (await post('/setup/provider?id=' + id + '&on=' + toggle.dataset.on)).json();
         if (!r.ok) throw new Error(r.error);
       } catch (error) {
-        const sub = $('sub-' + id);
-        if (sub) { sub.textContent = '没能完成：' + error.message; sub.style.color = 'var(--waiting)'; }
-        toggle.disabled = false;
+        toolErrors[id] = { text: '没能完成：' + error.message, was: Boolean(info.tools.find((t) => t.id === id)?.connected) };
+        if (!offline) renderConnect();
         return;
       }
       refresh();
@@ -1168,9 +1182,16 @@
   // ── updates ────────────────────────────────────────────
   const ago = (t) => {
     if (!t) return '';
-    const m = Math.round((Date.now() - t) / 60000);
-    return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : Math.round(m / 60) + ' 小时前';
+    const m = Math.floor((Date.now() - t) / 60000);
+    return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : m < 1440 ? Math.floor(m / 60) + ' 小时前' : Math.floor(m / 1440) + ' 天前';
   };
+  // 更新说明是中文在前、单独一行「---」、再接英文；这里只留中文，去掉排版符号，
+  // 也去掉「旧版本怎么装」那段：能看到这一页，就已经知道怎么更新了。
+  function plainNotes(text) {
+    return String(text || '').replace(/\r/g, '').split(/\n-{3,}[ \t]*(?:\n|$)/)[0]
+      .split(/\n{2,}/).filter((part) => !part.trim().startsWith('已安装旧版本的用户')).join('\n\n')
+      .replace(/\*\*/g, '').replace(/^#+ /gm, '').replace(/^[-*] /gm, '• ').trim();
+  }
   function renderUpdate() {
     const u = info.update;
     $('curVersion').textContent = 'v' + info.version;
@@ -1211,7 +1232,7 @@
       $('updErr').textContent = '这个版本没有适合' + (u.arch === 'x86_64' ? ' Intel 芯片' : ' Apple 芯片') + '的安装包，请到发布页手动下载';
     }
     $('updNotes').hidden = !(latest && u.latest.notes && u.phase !== 'latest');
-    $('updNotes').textContent = latest ? 'v' + latest + ' 更新内容\n\n' + (u.latest.notes || '') : '';
+    $('updNotes').textContent = latest ? 'v' + latest + ' 更新内容\n\n' + plainNotes(u.latest.notes) : '';
     $('updateDot').hidden = !['available', 'ready'].includes(u.phase);
     $('autoCheck').setAttribute('aria-checked', String(u.autoCheck !== false));
     $('repoText').textContent = u.repo ? 'github.com/' + u.repo : '未设置';
@@ -1378,7 +1399,7 @@
         '<button class="tile' + (s.id === id ? ' on' : '') + '" data-pick="' + which + '" data-id="' + s.id + '"><span class="pl">' + (s.id === id ? CHECK_ICON : PLAY_ICON) +
         '</span><span><div class="nm">' + esc(s.name) + '</div><div class="ds">' + esc(s.desc) + '</div></span></button>').join('') + '</div>' +
         '<div class="pickFoot"><span>点一下试听并选中</span><button class="btn small ghost" data-pick="' + which + '" data-id="none">不响</button></div></div>';
-      return '<div class="row"' + (which === 'done' ? ' style="border-top:1px solid var(--line)"' : '') + '><div class="text"><div class="title">' + label + '</div>' +
+      return '<div class="row"' + (which !== 'wait' ? ' style="border-top:1px solid var(--line)"' : '') + '><div class="text"><div class="title">' + label + '</div>' +
         '<div class="sub"><span class="sndName">' + esc(soundName(id)) + '</span> · ' + esc(soundDesc(id)) + '</div></div>' +
         (id !== 'none' ? '<button class="btn small iconBtn" data-audition="' + which + '" aria-label="试听">' + PLAY_ICON + '</button>' : '') +
         '<button class="btn small' + (open ? ' primary' : '') + '" data-toggle-pick="' + which + '">' + (open ? '收起' : '换一个') + '</button></div>' + picker;
@@ -1510,11 +1531,10 @@
     if (key !== toolsDrawn) {
       toolsDrawn = key;
       $('perTool').innerHTML = info.tools.map((t) => {
-        const [cls, letter] = GLYPH[t.id] || ['codex', '?'];
         const p = alerts.tools[t.id] || { wait: true, done: true };
         const chip = (k, label) => '<button class="chip ' + k + '" data-tool="' + t.id + '" data-state="' + k + '" aria-pressed="' + (t.connected && p[k]) + '"' +
           (t.connected ? '' : ' disabled') + '><i></i>' + label + '</button>';
-        return '<div class="row"' + (t.connected ? '' : ' style="opacity:.45"') + '><div class="glyph ' + cls + '">' + letter + '</div><div class="text"><div class="title">' + esc(t.name) +
+        return '<div class="row"' + (t.connected ? '' : ' style="opacity:.45"') + '>' + toolLogo(t) + '<div class="text"><div class="title">' + esc(t.name) +
           '</div>' + (t.connected ? '' : '<div class="sub">先在「连接」里连接</div>') + '</div><div class="chips">' + chip('wait', '等你') + chip('done', '完成') + '</div></div>';
       }).join('');
     }

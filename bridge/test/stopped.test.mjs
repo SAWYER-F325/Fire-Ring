@@ -11,8 +11,9 @@ process.env.FIRE_RING_DATA_DIR = path.join(home, 'data');
 const day = path.join(home, '.codex', 'sessions', '2026', '12', '15');
 const project = path.join(home, '.claude', 'projects', 'p');
 for (const dir of [day, project, process.env.FIRE_RING_DATA_DIR]) fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(path.join(process.env.FIRE_RING_DATA_DIR, 'config.json'), JSON.stringify({ providers: { codex: true, claude: true } }));
 const { parseCodex, readClaudeSessions, readCodexSessions } = await import('../src/providers.mjs');
-const { readCodexQuota, usedUpLimits } = await import('../src/quota.mjs');
+const { exhaustedProviders, readCodexQuota, usedUpLimits } = await import('../src/quota.mjs');
 const { createTracker, hideExhausted, statusOf, stopShows } = await import('../src/status.mjs');
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
@@ -56,6 +57,8 @@ test('Codex 停下后补的那条空额度不会盖掉读数：按用完显示',
   const q = readCodexQuota();
   assert.deepEqual(q.windows.map((w) => [w.kind, w.leftPercent]), [['five_hour', 0], ['weekly', 78]]);
   assert.deepEqual(usedUpLimits(q), [{ kind: 'five_hour', resetsAt: resets * 1000 }]);
+  // Codex 的对话自己会写明是不是被额度停下的，不按工具一刀切。
+  assert.equal(exhaustedProviders().has('codex'), false);
   write(ev('task_started'), limits(99), empty(), refused(), ev('task_started'), limits(3));
   assert.deepEqual(usedUpLimits(readCodexQuota()), []);
 });
@@ -153,8 +156,6 @@ test('一条对话被额度拒绝，不影响另一条真正跑完的：照样�
   assert.notEqual(tracker.finishedAt('a'), null);
   pass(true, false); pass(true, true); pass(false, true);   // 额度用尽时断掉的，不算完成
   assert.equal(tracker.finishedAt('a'), null);
-  // Claude 和 Codex 的对话自己会写明是不是被额度停下的，不按工具一刀切。
-  assert.match(fs.readFileSync(new URL('../src/quota.mjs', import.meta.url), 'utf8'), /\['antigravity', 'codex', 'claude'\]\.includes\(q\.id\)\) continue/);
 });
 
 test('「接着跑」三个入口都先经过 App 的确认，没有一处直接打开带「继续」的链接', () => {

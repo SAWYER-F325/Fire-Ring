@@ -100,18 +100,31 @@
     contain: layout paint;
   }
   .card.in { opacity: 1; transform: none; }
-  .card.peek { padding: 4px 10px 10px; }
+  .card.peek, .card.tasks { padding: 4px 10px 10px; }
   .card.list { padding: 2px 8px 8px; }
-  .cardInner { max-height: calc(420px - var(--bar) - 10px); overflow-y: auto; }
+  .cardInner { --top: 0px; --end: 0px; max-height: calc(420px - var(--bar) - 14px); overflow-y: auto; }
+  .card.list .cardInner { max-height: calc(420px - var(--bar) - 34px); }   /* 上面还有固定的一行：记一件事、面板、设置 */
   .cardInner::-webkit-scrollbar { display: none; }
+  /* 上面或下面还有内容：那一边淡出，滚到头就去掉 */
+  .cardInner.fades { --end: 28px; }
+  .cardInner.fadesTop { --top: 14px; }
+  .cardInner.fades, .cardInner.fadesTop {
+    -webkit-mask-image: linear-gradient(transparent, #000 var(--top), #000 calc(100% - var(--end)), transparent);
+    mask-image: linear-gradient(transparent, #000 var(--top), #000 calc(100% - var(--end)), transparent);
+  }
 
-  .peekRow { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 8px; }
+  .peekRow { display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 8px; border-radius: 14px; cursor: pointer; transition: background-color 420ms var(--ease-liquid); }
+  .peekRow.hot, .line.hot .peekRow { background: rgba(255,255,255,.07); transition-duration: 240ms; }
   .text { flex: 1; min-width: 0; }
   .title, .meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title { font-size: 13px; line-height: 18px; }
   .peekRow .title { font-weight: 500; }
   .meta { font-size: 11px; line-height: 16px; color: var(--ink-2); display: flex; align-items: center; gap: 5px; }
   .metaText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* 待续：地方不够时先缩短项目名，原因和重置时间要看得全 */
+  .metaSplit { display: flex; min-width: 0; white-space: pre; }
+  .metaSplit span { flex: 0 0 auto; }
+  .metaSplit .proj { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .logo { flex: 0 0 auto; width: 14px; height: 14px; display: block; border-radius: 3.5px; box-shadow: 0 0 0 .5px rgba(255,255,255,.22); }
   .act {
     flex: 0 0 auto; height: 32px; padding: 0 14px; border: 0; border-radius: 999px; cursor: pointer;
@@ -138,8 +151,12 @@
   .resume.hot { background: rgba(255,255,255,.24); }
   .act.ghost.hot { background: rgba(255,255,255,.2); filter: none; }
   .taskFoot { display: flex; justify-content: flex-end; gap: 2px; padding: 4px 2px 0; }
-  .ring { flex: 0 0 auto; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.6px #ffb347; }
+  .taskFoot .brandBtn { height: 26px; padding: 0 10px; }
+  /* 圆圈和面板里一样：点它是做完了，点这一行是开始做 */
+  .tick { flex: 0 0 auto; width: 28px; height: 28px; margin: 0 -7px; padding: 0; border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; }
+  .ring { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.6px #ffb347; display: grid; place-items: center; color: transparent; transition: box-shadow 200ms var(--ease-liquid), color 200ms var(--ease-liquid); }
   .ring.now { background: radial-gradient(circle, #ffb347 0 3px, transparent 3.5px); }
+  .tick.hot .ring { background: rgba(95,227,161,.16); box-shadow: inset 0 0 0 1.6px var(--fire-copper); color: var(--fire-copper); }
   .more {
     height: 28px; line-height: 28px; text-align: center; border-radius: 14px; cursor: pointer;
     font-size: 11px; color: var(--ink-2); transition: background-color 420ms var(--ease-liquid);
@@ -175,7 +192,7 @@
   .line.hot .row, .more.hot { background: rgba(255,138,61,.14); transition-duration: 240ms; }
   .row:active, .more:active { background: rgba(255,138,61,.22); transition-duration: 90ms; }
   .time { flex: 0 0 auto; font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-  .line.clearable .time, .line.dismissable .time, .line.taskLine .time { padding-right: 28px; }
+  .line.clearable .time, .line.dismissable .time { padding-right: 28px; }
   .clear {
     position: absolute; right: 8px; top: 12px; width: 24px; height: 24px; border: 0; padding: 0;
     border-radius: 50%; background: transparent; color: var(--ink-2); cursor: pointer;
@@ -252,6 +269,8 @@
   const LIST_WIDTH = 460;
   const MAX_HEIGHT = 420;
   const MINUTE = 60000;
+  const HOVER_MS = 120;         // 停一下才展开，路过不算
+  const HELD_MS = 600;          // AI 的卡片收起后，隔一下再把没看到的提醒弹回来
   const GLOW = {
     list: 'rgba(255,106,43,.22)',
     waiting: 'rgba(255,74,38,.42)',
@@ -312,6 +331,9 @@
   let taskSeq = null;            // 已经弹过的提醒
   let taskPeekIds = null;        // 正在弹出的提醒里还剩哪几件
   const TASK_PEEK_MS = 15000;
+  const heldTasks = new Map();   // 被顶掉、还没看到的提醒：id -> 记下时的 { focus, dueAt }
+  let heldTimer = null;
+  let enterTimer = null;
 
   const api = (path, options = {}) => fetch(ENDPOINT + path, {
     cache: 'no-store', ...options, headers: { 'X-Bridge-Token': window.__BRIDGE_TOKEN__ || '' },
@@ -330,7 +352,10 @@
   const logo = (s) => (LOGOS.has(s.provider) ? '<img class="logo" src="logos/' + s.provider + '.png" alt="" aria-hidden="true">' : '');
   const projectName = (s) => (s.project || '').split('/').filter(Boolean).pop() || '';
   const meta = (s) => [providerName(s), projectName(s)].filter(Boolean).join(' · ');
-  const metaHtml = (s) => logo(s) + '<span class="metaText">' + esc(s.status === 'stopped' ? providerName(s) + ' · ' + stopText(s) : meta(s)) + '</span>';
+  const metaHtml = (s) => logo(s) + (s.status === 'stopped'
+    ? '<span class="metaSplit"><span>' + esc(providerName(s)) + ' · </span>' +
+      (projectName(s) ? '<span class="proj">' + esc(projectName(s)) + '</span><span> · </span>' : '') + '<span>' + esc(stopText(s)) + '</span></span>'
+    : '<span class="metaText">' + esc(meta(s)) + '</span>');
   const ofStatus = (status) => sessions.filter((s) => s.status === status)
     .sort((a, b) => (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0));
 
@@ -352,7 +377,7 @@
     if (s.stop.resetsAt <= Date.now()) return s.resume ? '额度已重置' : '额度已重置，可以接着跑';
     const at = new Date(s.stop.resetsAt);
     const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()) - new Date().setHours(0, 0, 0, 0)) / 86400000);
-    const day = days <= 0 ? '' : days === 1 ? '明天 ' : '周' + '日一二三四五六'[at.getDay()] + ' ';
+    const day = days <= 0 ? '' : days === 1 ? '明天 ' : days < 7 ? '周' + '日一二三四五六'[at.getDay()] + ' ' : (at.getMonth() + 1) + ' 月 ' + at.getDate() + ' 日 ';
     return '额度用尽 · ' + day + String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') + ' 重置';
   }
 
@@ -361,10 +386,10 @@
     if (s.status === 'running' && s.backgroundOnly) return '后台运行';
     const since = s.status === 'finished' ? s.finishedAt : s.status === 'waiting' ? s.updatedAt : s.lastPromptAt;
     if (!since) return '';
-    const minutes = Math.max(0, Math.round((Date.now() - since) / MINUTE));
-    if (s.status === 'waiting') return minutes ? '等了 ' + minutes + ' 分钟' : '刚刚';
-    if (s.status === 'finished') return minutes ? minutes + ' 分钟前' : '刚刚';
-    return minutes ? minutes + ' 分钟' : '刚开始';
+    const past = Date.now() - since;
+    if (s.status === 'waiting') return past >= MINUTE ? '等了 ' + span(past) : '刚刚';
+    if (s.status === 'finished') return ago(past);
+    return past >= MINUTE ? span(past) : '刚开始';
   }
 
   const taskOn = () => Boolean(taskView && taskView.on !== false);
@@ -374,7 +399,13 @@
     const m = Math.max(0, Math.floor(ms / MINUTE));
     if (m < 60) return m + ' 分钟';
     const h = Math.floor(m / 60);
+    if (h >= 24) return Math.floor(h / 24) + ' 天';
     return h + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : '');
+  }
+  // 过去多久：满一小时按小时，满一天按天（面板和设置里同样写法）
+  function ago(ms) {
+    const m = Math.floor(ms / MINUTE);
+    return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : m < 1440 ? Math.floor(m / 60) + ' 小时前' : Math.floor(m / 1440) + ' 天前';
   }
   const two = (n) => String(n).padStart(2, '0');
   // 今天的只写钟点，明天的写「明天」，再往后写日期（和菜单栏面板一样）。
@@ -441,6 +472,7 @@
     const arrived = [...(autoPeek && !onlyWaiting() ? justFinished : []), ...(peekWait ? justWaiting : [])];
     if (!arrived.length || (showList && !peekIds && !taskPeekIds)) return;
 
+    holdTasks(taskPeekIds);
     taskPeekIds = null;
     peekIds = new Set([...(peekIds || []), ...arrived.map((s) => s.id)]);
     showList = true;
@@ -448,15 +480,56 @@
     armPeek(peekMs);
   }
 
+  // 到点提醒和 AI 的卡片撞在一起：先记下，等 AI 的卡片收起再弹。
+  // 这期间在列表里看到了、做完了、开始做了、改了时间或说了晚点再提醒的，就不弹了。
+  // 正在做的事写了时间照样提醒，快到点的会提前一起提醒，所以要和记下时比，不能只看现在。
+  function holdTasks(ids) {
+    for (const id of ids || []) {
+      const t = taskById(id);
+      if (t && !heldTasks.has(id)) heldTasks.set(id, { focus: t.focus, dueAt: t.dueAt });
+    }
+  }
+  function popHeldTasks() {
+    heldTimer = null;
+    if (!heldTasks.size || showList || burning || !shownNow) return;   // 还有别的开着，或全屏里收起了：下次再来
+    const now = Date.now();
+    const ids = [...heldTasks].filter(([id, was]) => {
+      const t = taskById(id);
+      return t && !t.mutedToday && !(t.snoozeUntil > now) && (!t.focus || was.focus) && (t.dueAt === was.dueAt || !(t.dueAt > now));
+    }).map(([id]) => id);
+    heldTasks.clear();
+    if (!ids.length) return;
+    taskPeekIds = ids;
+    showList = true;
+    lastSignature = null;
+    armPeek(Math.max(peekMs, TASK_PEEK_MS));
+    render();
+  }
+
+  // 列表里真正露出来的才算看到；事情很多、在上面或下面没露出来的，留着等会儿弹。
+  function markSeen() {
+    const box = heldTasks.size && showList && cardHost.querySelector('.card.list .cardInner');
+    if (!box) return;
+    for (const line of box.querySelectorAll('.taskLine')) {
+      const middle = line.offsetTop - box.offsetTop + line.offsetHeight / 2 - box.scrollTop;
+      if (middle > 0 && middle < box.clientHeight) heldTasks.delete(line.dataset.task);
+    }
+  }
+
+  // 展开后至少和收起时一样宽：否则鼠标停在两端，会一直展开又收起。窗口有多宽就最多多宽。
+  function barWidth() {
+    const widest = Math.max(left.offsetWidth, right.offsetWidth);
+    return Math.min(innerWidth || 560, NOTCH + 2 * (widest ? widest + 26 : 8));
+  }
+  const openWidth = (mode) => Math.max(mode === 'list' ? LIST_WIDTH : PEEK_WIDTH, barWidth());
+
   // The window never changes size: resizing a WKWebView mid-animation is what
   // stutters and flashes. Only this shape moves, and the app is told where it
   // ends up so it can pass clicks through everywhere else.
   function layout(mode) {
     const cardEl = cardHost.querySelector('.card');
     const open = Boolean(mode && cardEl);
-    const widest = Math.max(left.offsetWidth, right.offsetWidth);
-    const barWidth = NOTCH + 2 * (widest ? widest + 26 : 8);
-    const width = open ? (mode === 'list' ? LIST_WIDTH : PEEK_WIDTH) : barWidth;
+    const width = open ? openWidth(mode) : barWidth();
     const height = open ? Math.min(MAX_HEIGHT, BAR + cardEl.offsetHeight) : BAR;
 
     const key = width + ',' + height + ',' + open;
@@ -478,7 +551,7 @@
 
   function peekHtml(rows, moreCount) {
     return rows.map((s) =>
-      '<div class="peekRow" data-id="' + esc(s.id) + '">' +
+      '<div class="peekRow" data-id="' + esc(s.id) + '" data-act="open">' +
         '<span class="' + s.status + '">' + icon(s.status, s.status === 'finished' ? 17 : 18, false) + '</span>' +
         '<div class="text"><div class="title">' + esc(label(s)) + '</div><div class="meta">' + metaHtml(s) + '</div></div>' +
         '<button class="act ' + s.status + '" data-act="open">' + (s.status === 'waiting' ? '去处理' : '回到对话') + '</button>' +
@@ -491,11 +564,10 @@
     const due = rows.filter((t) => t.dueAt && t.dueAt <= Date.now());
     const head = due.length === rows.length && rows.length === 1 ? '到点了' : '还有 ' + rows.length + ' 件事放着没做完';
     return '<div class="taskHead">' + BELL + esc(head) + '</div>' + rows.slice(0, 3).map((t) =>
-      '<div class="line" data-task="' + esc(t.id) + '"><div class="peekRow taskRow burnable">' +
-        '<span class="ring"></span>' +
+      '<div class="line" data-task="' + esc(t.id) + '"><div class="peekRow taskRow burnable" data-tact="focus">' +
         '<div class="text"><div class="title">' + esc(t.text) + '</div><div class="meta"><span class="metaText">' + esc(taskTime(t)) + '</span></div></div>' +
         '<button class="act ghost" data-tact="done">做完了</button>' +
-        '<button class="act task" data-tact="focus">回到这件</button>' +
+        '<button class="act task" data-tact="focus">' + (t.focus ? '接着做' : '开始做') + '</button>' +
       '</div></div>').join('') +
       (rows.length > 3 ? '<div class="more" data-tact="all">还有 ' + (rows.length - 3) + ' 件，查看全部</div>' : '') +
       '<div class="taskFoot"><button class="brandBtn" data-tact="snooze">半小时后再说</button><button class="brandBtn" data-tact="mute">今天不再提醒</button></div>';
@@ -505,11 +577,10 @@
     return '<div class="groupLabel"><div class="burnable"><span>手上的事</span></div></div>' + rows.map((t) =>
       '<div class="line taskLine" data-task="' + esc(t.id) + '">' +
         '<div class="row burnable" data-tact="focus">' +
-          '<span class="ring' + (t.focus ? ' now' : '') + '"></span>' +
+          '<button class="tick" data-tact="done" aria-label="做完了"><span class="ring' + (t.focus ? ' now' : '') + '"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button>' +
           '<div class="text"><div class="title">' + esc(t.text) + '</div></div>' +
           '<span class="time">' + esc(taskTime(t)) + '</span>' +
         '</div>' +
-        '<button class="clear" data-tact="done" aria-label="做完了"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>' +
       '</div>').join('');
   }
 
@@ -519,7 +590,7 @@
     '</div>';
 
   function listHtml(groups, tasks) {
-    return BRAND + (tasks.length ? taskListHtml(tasks) : '') + groups.map(([name, rows]) =>
+    return (tasks.length ? taskListHtml(tasks) : '') + groups.map(([name, rows]) =>
       '<div class="groupLabel"><div class="burnable"><span>' + name + '</span>' +
         (name === '完成' || name === '待续' ? '<button class="clearAll" data-act="clearAll" data-status="' + rows[0].status + '">全部清除</button>' : '') +
       '</div></div>' + rows.map((s) =>
@@ -566,6 +637,7 @@
     if (!mode) {
       cardHost.querySelector('.card')?.classList.remove('in');
       layout(null);
+      if (heldTasks.size && !heldTimer) heldTimer = setTimeout(popHeldTasks, HELD_MS);
       return;
     }
     const moreCount = mode === 'peek' && !demoItem && total > peekRows.length ? total : 0;
@@ -576,15 +648,16 @@
       : mode === 'tasks' ? 'tasks|' + taskSig(taskRows)
       : 'list|' + taskSig(tasks) + '|' + groups.flatMap(([, rows]) => rows).map((s) => s.id + ':' + s.status + ':' + label(s) + ':' + (s.status === 'stopped' ? stopText(s) + (s.resume ? '+' : '') : timeText(s))).join('|');
 
-    const width = mode === 'list' ? LIST_WIDTH : PEEK_WIDTH;
+    const width = openWidth(mode);
     root.style.setProperty('--open-w', width + 'px');
     root.style.setProperty('--glow', mode === 'list' ? GLOW.list : mode === 'tasks' ? GLOW.tasks
       : peekRows.some((s) => s.status === 'waiting') ? GLOW.waiting : GLOW.finished);
 
     let cardEl = cardHost.querySelector('.card');
     if (!cardEl || cardEl.dataset.mode !== mode) {
-      cardHost.innerHTML = '<div class="card ' + mode + '" data-mode="' + mode + '"><div class="cardInner"></div></div>';
+      cardHost.innerHTML = '<div class="card ' + mode + '" data-mode="' + mode + '">' + (mode === 'list' ? BRAND : '') + '<div class="cardInner"></div></div>';
       cardEl = cardHost.querySelector('.card');
+      cardEl.querySelector('.cardInner').addEventListener('scroll', syncFade, { passive: true });
       lastSignature = null;
     }
     if (signature !== lastSignature) {
@@ -595,7 +668,16 @@
     }
 
     layout(mode);
+    syncFade();
     requestAnimationFrame(() => cardEl.classList.add('in'));
+  }
+
+  function syncFade() {
+    const box = cardHost.querySelector('.cardInner');
+    if (!box) return;
+    box.classList.toggle('fades', box.scrollHeight - box.scrollTop - box.clientHeight > 2);
+    box.classList.toggle('fadesTop', box.scrollTop > 2);
+    markSeen();
   }
 
   function openTarget(session) {
@@ -606,6 +688,7 @@
       lastSignature = null;
       armPeek(peekMs);
     } else {
+      holdTasks(taskPeekIds);   // 提醒卡片开着时点了系统通知
       showList = false;
       clearPeek();
     }
@@ -782,9 +865,8 @@
   // the pointer instead.
   window.__pointer = (x, y) => {
     const el = document.elementFromPoint(x, y);
-    setHot(el ? el.closest('.clear, .act, .resume, .more, .clearAll, .brandBtn') || el.closest('.line') : null);
-    if (hotEl?.closest('.taskRow')) setHot(hotEl.classList.contains('act') ? hotEl : null);
-    if (hotEl?.classList.contains('clear')) hotEl.closest('.line').classList.add('hot');
+    setHot(el ? el.closest('.clear, .tick, .act, .resume, .more, .clearAll, .brandBtn') || el.closest('.line, .peekRow') : null);
+    if (hotEl?.matches('.clear, .tick')) hotEl.closest('.line').classList.add('hot');
     cardHost.querySelectorAll('.line.hot').forEach((line) => {
       if (line !== hotEl && line !== hotEl?.closest('.line')) line.classList.remove('hot');
     });
@@ -792,6 +874,7 @@
 
   window.__setHover = (inside) => {
     clearTimeout(collapseTimer);
+    clearTimeout(enterTimer);
     hovering = inside;
     if (!inside) {
       setHot(null);
@@ -801,8 +884,11 @@
       // A peek's buttons are the point of it, so pointing at one only holds it
       // open. The full list comes from the bare bar, or the peek's own link.
       if (peekIds || taskPeekIds) { clearTimeout(peekTimer); return; }
-      const anything = sessions.some((s) => s.status !== 'idle' && (!onlyWaiting() || s.status === 'waiting')) || openTasks().length > 0;
-      if (anything && !showList) { showList = true; render(); }
+      enterTimer = setTimeout(() => {
+        if (peekIds || taskPeekIds || showList) return;
+        const anything = sessions.some((s) => s.status !== 'idle' && (!onlyWaiting() || s.status === 'waiting')) || openTasks().length > 0;
+        if (anything) { showList = true; render(); }
+      }, HOVER_MS);
       return;
     }
     if (peekIds || taskPeekIds) { armPeek(PEEK_LEAVE_MS); return; }
@@ -825,7 +911,7 @@
       || (fullscreen && (fullMode === 'hide' || (fullMode === 'waiting' && !sessions.some((s) => s.status === 'waiting'))));
     if (hide === !shownNow) return;
     shownNow = !hide;
-    if (hide) { showList = false; clearPeek(); }
+    if (hide) { holdTasks(taskPeekIds); showList = false; clearPeek(); }   // 退出全屏后再弹
     send({ kind: hide ? 'hide' : 'show' });
   }
 
@@ -855,7 +941,8 @@
     taskSeq = alert.seq;
     const ids = (alert.ids || []).filter((id) => taskById(id));
     if (!ids.length || !shownNow) return;
-    if (peekIds || (showList && !taskPeekIds)) return;   // 正在看别的卡片或列表：列表里本来就有这几件
+    // AI 的卡片正开着：等它收起再弹。正在看列表：露出来的算看到了，没露出来的等会儿弹。
+    if (peekIds || (showList && !taskPeekIds)) { holdTasks(ids); return; }
     taskPeekIds = ids;
     showList = true;
     lastSignature = null;
@@ -874,6 +961,7 @@
     if (d.seq === demoSeq) return;
     demoSeq = d.seq;
     if (!shownNow || !DEMO[d.kind]) return;
+    holdTasks(taskPeekIds);
     clearPeek();
     demoItem = DEMO[d.kind];
     peekIds = new Set([DEMO_ID]);
@@ -910,7 +998,7 @@
     }
     peekWait = data.peekWait !== false;
     fullMode = ['hide', 'waiting', 'show'].includes(data.fullscreen) ? data.fullscreen : 'hide';
-    if (!enabled) { sessions = []; showList = false; clearPeek(); arrivalsReady = false; cardHost.innerHTML = ''; updateVisibility(); return; }
+    if (!enabled) { sessions = []; showList = false; clearPeek(); heldTasks.clear(); arrivalsReady = false; cardHost.innerHTML = ''; updateVisibility(); return; }
 
     autoPeek = data.autoPeek !== false;
     peekMs = (data.peekSeconds || 6) * 1000;

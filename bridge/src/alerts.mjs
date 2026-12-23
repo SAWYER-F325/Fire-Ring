@@ -29,6 +29,14 @@ const WINDOW_NAME = { five_hour: '5 小时', weekly: '每周' };
 const USED_UP_NAME = { five_hour: ' 5 小时额度', weekly: ' 每周额度', monthly: ' 本月额度', billing: ' 本期额度', scoped: ' 有一项额度' };
 const toolName = (s) => TOOL_NAME[s.provider] || s.providerName || '任务';
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+// 等了多久：满一小时按小时，满一天按天（刘海和面板里同样写法）
+export function spanText(ms) {
+  const m = Math.max(0, Math.floor(ms / 60_000));
+  if (m < 60) return m + ' 分钟';
+  const h = Math.floor(m / 60);
+  if (h >= 24) return Math.floor(h / 24) + ' 天';
+  return h + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : '');
+}
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 // 每周额度要几天后才重置：不是今天的，带上明天或星期几。
 function resetAt(ms, nowMs) {
@@ -167,8 +175,8 @@ export function createAlerts({
         if (r.count < MAX_REMINDERS && t - r.lastAt >= alerts.remind * 60_000) {
           r.count += 1;
           r.lastAt = t;
-          const minutes = Math.round((t - (s.updatedAt || t)) / 60_000);
-          sessionAlert('remind', s, minutes > 0 ? ' · 等了 ' + minutes + ' 分钟' : '');
+          const waited = t - (s.updatedAt || t);
+          sessionAlert('remind', s, waited >= 60_000 ? ' · 等了 ' + spanText(waited) : '');
         }
       }
     }

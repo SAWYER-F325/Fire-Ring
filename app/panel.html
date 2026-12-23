@@ -106,9 +106,14 @@
     -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none;
     color: var(--ink); font-size: 13px; line-height: 18px;
   }
-  #root { padding: 14px 16px 10px; }
-  /* Taller than the screen allows: the panel scrolls rather than lose its end. */
-  #root.scrolls { overflow-y: auto; overscroll-behavior: contain; }
+  /* 底下留 8：打开时内容从下面 8 升上来，这段位移不能算进高度 */
+  #scroll { padding: 14px 16px 8px; transition: max-height 420ms var(--spring); }
+  #scroll > section:last-child { padding-bottom: 2px; }
+  /* Taller than the screen allows: everything above the bottom row scrolls,
+     so 设置 and 有新版本 are always in reach. */
+  #scroll.scrolls { overflow-y: auto; overscroll-behavior: contain; }
+  /* 下面还有内容：底边淡出，滚到底就去掉 */
+  .fades { -webkit-mask-image: linear-gradient(#000 calc(100% - 28px), transparent); mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
 
   .rise { opacity: 0; transform: translateY(8px); }
   .shown .rise {
@@ -150,7 +155,6 @@
   .waiting { color: var(--waiting); } .finished { color: var(--copper); } .running { color: var(--running); } .stopped { color: var(--ink-2); }
 
   section { border-top: 1px solid var(--line); padding: 10px 0; }
-  section:last-child { padding-bottom: 2px; }
   section.listWrap { border-top: 0; padding: 0 0 8px; }
   .head { font-size: 11px; line-height: 16px; color: var(--ink-2); margin-bottom: 6px; }
   .headRow { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
@@ -190,7 +194,10 @@
   .switch.sm[aria-checked="true"]::after { transform: translateX(14px); }
 
   /* Grows with its rows. The app moves the glass on the same curve. */
-  #items { background: var(--tray); border-radius: 14px; height: 64px; overflow-y: auto; margin: 0 -8px; padding: 0 8px; transition: height 420ms var(--spring); }
+  .tray { background: var(--tray); border-radius: 14px; margin: 0 -8px; }
+  #items { height: 64px; overflow-y: auto; padding: 0 8px; transition: height 420ms var(--spring); }
+  /* 「全部清除」在列表外面，任务再多也看得到 */
+  #clearBox { height: 0; overflow: hidden; padding: 0 8px; transition: height 420ms var(--spring); }
   #items::-webkit-scrollbar { display: none; }
   .empty { height: 100%; display: flex; align-items: center; justify-content: center; color: var(--ink-2); font-size: 13px; }
   .item { position: relative; height: 44px; margin: 0 -8px; }
@@ -228,6 +235,9 @@
   .text { flex: 1; min-width: 0; }
   .title, .meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .meta { font-size: 11px; line-height: 16px; color: var(--ink-2); }
+  .metaSplit { display: flex; min-width: 0; white-space: pre; }
+  .metaSplit span { flex: 0 0 auto; }
+  .metaSplit .proj { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
   .provider {
     margin: 0 -8px; padding: 4px 8px 6px; border-radius: 12px; cursor: pointer;
@@ -308,7 +318,7 @@
 
   body.offline .switch, body.offline .seg { opacity: .4; pointer-events: none; }
 
-  .foot { display: flex; align-items: center; gap: 6px; padding: 8px 0 2px; }
+  .foot { display: flex; align-items: center; gap: 6px; margin: 0 16px; padding: 8px 0 12px; }
   .footBtn, .updateBadge {
     display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 0; border-radius: 999px;
     font: inherit; font-size: 12px; color: var(--ink); cursor: pointer; background: rgba(var(--tint),.07);
@@ -384,7 +394,7 @@
   .task.now .tick { box-shadow: inset 0 0 0 1.5px var(--ember); }
   .tick:hover { color: var(--copper); box-shadow: inset 0 0 0 1.5px var(--copper); background: rgba(var(--done-rgb),.12); }
   .taskText { flex: 1; min-width: 0; }
-  /* 名字写多长都整段显示，换行不省略；悬停是普通手指，点一下才进入改名 */
+  /* 名字写多长都整段显示，换行不省略 */
   .taskTitle { white-space: pre-wrap; overflow-wrap: anywhere; }
   .taskMeta { font-size: 11px; line-height: 16px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .taskMeta.stale { color: var(--task-ink); }
@@ -461,6 +471,7 @@
 </head>
 <body>
 <div id="root">
+<div id="scroll">
   <div class="brand rise" aria-label="Fire Ring"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#e0231c" d="M12 1C13.2 5.5 20 9 20 15.5C20 20 16.4 23 12 23C7.6 23 4 20 4 15.5C4 12.5 5.6 10 7.5 8.5C7.9 10.3 8.7 11.3 9.9 11.8C9.5 7.8 10.4 4 12 1Z"/><path fill="#ff7a2b" d="M12.5 8C13.3 11 17 13 17 17C17 20.2 14.8 22.3 12 22.3C9.2 22.3 7 20.2 7 17.2C7 15.4 7.9 14 9 13C9.3 14.2 9.8 14.9 10.7 15.3C10.5 12.6 11.2 10 12.5 8Z"/><path fill="#ffd84a" d="M12.3 14.5C12.8 16.2 14.7 17.2 14.7 19.2C14.7 20.8 13.5 21.8 12 21.8C10.5 21.8 9.3 20.8 9.3 19.3C9.3 17.7 11.6 16.5 12.3 14.5Z"/></svg><span class="wordmark">Fire Ring</span></div>
   <div class="ask rise" id="loginAsk" hidden>
     <div class="askText"><b>登录时自动打开 Fire Ring？</b><span>重启电脑后也不会错过提醒</span></div>
@@ -492,7 +503,7 @@
     <button class="tab" data-tab="stopped" role="tab" hidden><span class="num" id="nStopped">0</span><span class="statLabel stopped" id="lStopped"></span></button>
   </div>
   <section class="rise listWrap">
-    <div id="items" role="tabpanel"></div>
+    <div class="tray"><div id="items" role="tabpanel"></div><div id="clearBox"></div></div>
   </section>
   <section class="rise" id="quotaSection">
     <div class="headRow">
@@ -521,7 +532,8 @@
       </div>
     </div>
   </section>
-  <section class="rise foot">
+</div>
+  <section class="rise foot" id="foot">
     <button class="footBtn" id="openPrefs" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>设置</button>
     <button class="updateBadge" id="updateBadge" type="button" hidden></button>
     <span class="ver" id="ver"></span>
@@ -533,8 +545,10 @@
   const RETRY_MS = 1500;
   const LISTEN_TIMEOUT_MS = 35000;
   const TAB_ORDER = ['waiting', 'running', 'finished', 'stopped'];
+  const URGENT = ['waiting', 'finished', 'running', 'stopped'];   // 打开面板先看哪一格：在跑的不用管，刚完成的要看
   const ROW_HEIGHT = 44;
   const MAX_VISIBLE_ROWS = 4;
+  const PEEK_ROWS = 4.5;  // 超过四条：多露半行，看得出下面还有
   const ROOM_BELOW = 12;  // a little air under a short list
   const EMPTY_HEIGHT = 64;
   const CLEAR_ALL_HEIGHT = 40;
@@ -575,8 +589,12 @@
   const setOn = (el, on) => el.setAttribute('aria-checked', String(on));
   const label = (s) => s.title || s.project || s.id.slice(0, 8);
   const projectName = (s) => (s.project || '').split('/').filter(Boolean).pop() || '';
-  const ago = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m ? m + ' 分钟前' : '刚刚'; };
-  const waited = (t) => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); return m ? '等了 ' + m + ' 分钟' : '刚刚'; };
+  // 过去多久：满一小时按小时，满一天按天（刘海和设置里同样写法）
+  const ago = (t) => {
+    const m = Math.floor((Date.now() - t) / 60000);
+    return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : m < 1440 ? Math.floor(m / 60) + ' 小时前' : Math.floor(m / 1440) + ' 天前';
+  };
+  const waited = (t) => (Date.now() - t >= 60000 ? '等了 ' + span(Date.now() - t) : '刚刚');
 
   function setSeconds(value) {
     const index = [3, 6, 10].indexOf(value);
@@ -594,7 +612,7 @@
     if (s.stop.resetsAt <= Date.now()) return s.resume ? '额度已重置' : '额度已重置，可以接着跑';
     const at = new Date(s.stop.resetsAt);
     const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()) - new Date().setHours(0, 0, 0, 0)) / 86400000);
-    const day = days <= 0 ? '' : days === 1 ? '明天 ' : '周' + '日一二三四五六'[at.getDay()] + ' ';
+    const day = days <= 0 ? '' : days === 1 ? '明天 ' : days < 7 ? '周' + '日一二三四五六'[at.getDay()] + ' ' : (at.getMonth() + 1) + ' 月 ' + at.getDate() + ' 日 ';
     return '额度用尽 · ' + day + String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') + ' 重置';
   }
 
@@ -604,6 +622,13 @@
     if (s.status === 'finished') return s.finishedAt ? ago(s.finishedAt) : '';
     if (s.status === 'waiting') return s.updatedAt ? waited(s.updatedAt) : '';
     return '';
+  }
+
+  // 待续：地方不够时先缩短项目名，原因和重置时间要看得全
+  function metaHtml(s) {
+    if (s.status !== 'stopped') return esc([s.providerName, projectName(s), when(s)].filter(Boolean).join(' · '));
+    return '<span class="metaSplit"><span>' + esc(s.providerName) + ' · </span>' +
+      (projectName(s) ? '<span class="proj">' + esc(projectName(s)) + '</span><span> · </span>' : '') + '<span>' + esc(when(s)) + '</span></span>';
   }
 
   function itemIcon(status) {
@@ -660,13 +685,12 @@
         '<div class="item' + (s.status === 'finished' || s.status === 'stopped' ? ' clearable' : '') + '" data-status="' + s.status + '" data-id="' + esc(s.id) + '">' +
         '<div class="itemBody burnable"><span class="' + s.status + '">' + itemIcon(s.status) + '</span>' +
         '<div class="text"><div class="title">' + esc(label(s)) + '</div>' +
-        '<div class="meta">' + esc([s.providerName, s.status === 'stopped' ? '' : projectName(s), when(s)].filter(Boolean).join(' · ')) + '</div></div>' +
+        '<div class="meta">' + metaHtml(s) + '</div></div>' +
         (s.resume ? '<button class="resume" data-act="resume" title="打开对话并填好「继续」，由你发送">接着跑</button>' : '') +
         (s.status !== 'running'
           ? '<button class="itemClear" data-act="clear" aria-label="' + ({ waiting: '清除这条等你', stopped: '清除这条待续' }[s.status] || '清除这条完成') + '"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>'
           : '<svg class="go" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>') +
-        '</div></div>').join('') +
-        (tab === 'finished' || tab === 'stopped' ? '<button class="clearAllRow" data-act="clearAll">' + svg(FLAME, 13, solid) + '全部清除</button>' : '')
+        '</div></div>').join('')
       : connectedCount() === 0
         ? '<div class="empty connectHint">还没有连接任何工具<button class="footBtn" data-act="connect">去连接</button></div>'
         : '<div class="empty">' + EMPTY[tab] + '</div>';
@@ -674,39 +698,79 @@
       lastItems = html;
       $('items').innerHTML = html;
     }
+    const button = $('clearBox').querySelector('button');
+    if (clearHeight() && !button) $('clearBox').innerHTML = '<button class="clearAllRow" data-act="clearAll">' + svg(FLAME, 13, solid) + '全部清除</button>';
+    if (!clearHeight() && button) button.remove();
   }
 
+  const clearHeight = () => ((tab === 'finished' || tab === 'stopped') && of(tab).length ? CLEAR_ALL_HEIGHT : 0);
   function itemsHeight() {
     const count = of(tab).length;
     if (!count) return EMPTY_HEIGHT;
-    if (tab === 'finished' || tab === 'stopped') return Math.min(count, MAX_VISIBLE_ROWS) * ROW_HEIGHT + CLEAR_ALL_HEIGHT;
-    return count >= MAX_VISIBLE_ROWS ? MAX_VISIBLE_ROWS * ROW_HEIGHT : count * ROW_HEIGHT + ROOM_BELOW;
+    if (count > MAX_VISIBLE_ROWS) return PEEK_ROWS * ROW_HEIGHT;
+    return count * ROW_HEIGHT + (count < MAX_VISIBLE_ROWS && !clearHeight() ? ROOM_BELOW : 0);
   }
 
   // Sends where the panel will end up, once, rather than following the
   // transition, so the app runs one animation instead of chasing many.
   // scrollHeight, not offsetHeight: it is the content's full height even while
   // the panel is capped and scrolling.
-  function panelHeight() {
-    return $('root').scrollHeight - $('items').offsetHeight + itemsHeight();
+  function contentHeight() {
+    return $('scroll').scrollHeight - $('items').offsetHeight - $('clearBox').offsetHeight + itemsHeight() + clearHeight();
+  }
+
+  // 列表和整个面板各自看：下面还有没露出来的，底边就淡出。
+  function syncFades() {
+    const items = $('items');
+    items.classList.toggle('fades', of(tab).length > MAX_VISIBLE_ROWS && items.scrollHeight - items.scrollTop - itemsHeight() > 2);
+    const box = $('scroll');
+    const limit = parseFloat(box.style.maxHeight);
+    box.classList.toggle('fades', Boolean(limit) && contentHeight() - box.scrollTop - limit > 2);
   }
 
   let maxHeight = 700;   // set by the app from the screen the panel opens on
   window.__setMaxHeight = (n) => { if (n > 0) maxHeight = n; };
 
+  // 内容比屏幕高时，滚动区的高度和面板玻璃走同一条曲线，底下那行才一直贴着边。
+  let boxTarget = 0;
+  let boxTimer = null;
+  function sizeBox(box, height, scrolls, animated) {
+    if (animated && boxTimer && height === boxTarget) return;   // 正在往这个高度走
+    clearTimeout(boxTimer);
+    boxTimer = null;
+    const settle = () => {
+      boxTimer = null;
+      box.classList.toggle('scrolls', scrolls);
+      box.style.maxHeight = scrolls ? height + 'px' : '';
+    };
+    const from = Math.min(box.offsetHeight, maxHeight - $('foot').offsetHeight);
+    const moving = animated && (scrolls || box.classList.contains('scrolls')) && from !== height;
+    boxTarget = height;
+    box.style.transition = 'none';
+    if (!moving) { settle(); void box.offsetHeight; box.style.transition = ''; return; }
+    box.classList.add('scrolls');
+    box.style.maxHeight = from + 'px';
+    void box.offsetHeight;
+    box.style.transition = '';
+    box.style.maxHeight = height + 'px';
+    boxTimer = setTimeout(() => { settle(); syncFades(); }, 440);
+  }
+
   function syncHeight(animated) {
-    const items = $('items');
-    const natural = panelHeight();
+    const parts = [$('items'), $('clearBox')];
+    const foot = $('foot').offsetHeight;
+    const natural = contentHeight() + foot;
     const target = Math.min(natural, maxHeight);
-    const root = $('root');
-    root.classList.toggle('scrolls', natural > maxHeight);
-    root.style.maxHeight = natural > maxHeight ? maxHeight + 'px' : '';
-    if (!animated) items.style.transition = 'none';
-    items.style.height = itemsHeight() + 'px';
+    const box = $('scroll');
+    sizeBox(box, target - foot, natural > maxHeight, animated);
+    if (!animated) for (const part of parts) part.style.transition = 'none';
+    parts[0].style.height = itemsHeight() + 'px';
+    parts[1].style.height = clearHeight() + 'px';
     if (!animated) {
-      void items.offsetHeight;
-      items.style.transition = '';
+      void box.offsetHeight;
+      for (const part of parts) part.style.transition = '';
     }
+    syncFades();
     send({ kind: 'panelSize', height: target });
     return target;
   }
@@ -728,8 +792,8 @@
     tab = next;
     moveThumb();
     renderItems();
-    syncHeight(true);
     $('items').scrollTop = 0;
+    syncHeight(true);
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     $('items').animate(
       [{ opacity: 0, transform: 'translateX(' + direction * 18 + 'px)' }, { opacity: 1, transform: 'none' }],
@@ -738,7 +802,7 @@
   }
 
   // Open on whatever most needs attention.
-  const mostUrgent = () => TAB_ORDER.find((status) => of(status).length) || 'running';
+  const mostUrgent = () => URGENT.find((status) => of(status).length) || 'running';
 
   const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const pad = (n) => String(n).padStart(2, '0');
@@ -760,13 +824,8 @@
     const at = new Date(ms);
     const today = new Date();
     const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()) - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
-    const day = days === 0 ? '今天' : days === 1 ? '明天' : WEEKDAYS[at.getDay()];
+    const day = days === 0 ? '今天' : days === 1 ? '明天' : days < 7 ? WEEKDAYS[at.getDay()] : shortDate(ms);   // 按月重置的写日期
     return day + ' ' + pad(at.getHours()) + ':' + pad(at.getMinutes()) + ' 重置';
-  }
-
-  function ageText(ms) {
-    const minutes = Math.round((Date.now() - ms) / 60000);
-    return minutes < 60 ? minutes + ' 分钟前' : Math.round(minutes / 60) + ' 小时前';
   }
 
   function meterHtml(w) {
@@ -778,12 +837,15 @@
   }
 
   // Antigravity 按模型分组算额度：没动过的那组先收起来，展开详细用量时都列出。
-  function metersHtml(q) {
+  function listedGroups(q) {
     const groups = [...new Set(q.windows.map((w) => w.group))];
-    if (groups.length < 2) return q.windows.map(meterHtml).join('');
+    const used = groups.filter((g) => q.windows.some((w) => w.group === g && w.leftPercent < 100));
+    return groups.length < 2 ? groups : used.length ? used : groups.slice(0, 1);
+  }
+  function metersHtml(q) {
+    if (new Set(q.windows.map((w) => w.group)).size < 2) return q.windows.map(meterHtml).join('');
     const of = (g) => q.windows.filter((w) => w.group === g);
-    const used = groups.filter((g) => of(g).some((w) => w.leftPercent < 100));
-    return (used.length ? used : groups.slice(0, 1)).map((g) =>
+    return listedGroups(q).map((g) =>
       '<div class="modelGroup">' + esc(of(g)[0].groupName) + '</div>' + of(g).map(meterHtml).join('')).join('');
   }
 
@@ -845,7 +907,7 @@
       html += detailPair('今日累计', u.today.messages + ' ' + unit, sub);
     }
     if (u && u.model) html += detailPair('最近模型', esc(u.model));
-    if (q.observedAt) html += '<div class="note">数据' + ageText(q.observedAt) + '更新 · 只读本机记录' + (q.missingTool ? '。装了 Antigravity 命令行（agy）才能看到剩余额度' : '') + '</div>';
+    if (q.observedAt) html += '<div class="note">' + ago(q.observedAt) + '更新 · 只读本机记录' + (q.missingTool ? '。装了 Antigravity 命令行（agy）才能看到剩余额度' : '') + '</div>';
     return '<div class="details">' + html + '</div>';
   }
   const money = (currency, n) => (currency === 'CNY' ? '¥' : currency === 'USD' ? '$' : currency + ' ') + Number(n).toFixed(2);
@@ -857,7 +919,7 @@
       const today = i === 0 && spend && spend.currency === b.currency ? ' · 今天花了 ' + money(b.currency, spend.today) : '';
       return '<div class="meter"><span>余额</span><span class="meterText left"><b>' + money(b.currency, b.total) + '</b>' + today + '</span></div>';
     }).join('') + (q.available === false ? '<div class="note">余额不足，暂时无法调用</div>' : '')
-      + (q.stale ? '<div class="note">' + (STALE_NOTE[q.stale] || '暂时沿用') + ' ' + ageText(q.observedAt) + '的余额，会自动重试</div>' : '');
+      + (q.stale ? '<div class="note">' + (STALE_NOTE[q.stale] || '暂时沿用') + ' ' + ago(q.observedAt) + '的余额，会自动重试</div>' : '');
   }
 
   // The last 24 hours of balance readings as a small line.
@@ -880,12 +942,10 @@
     const spend = q.spending;
     let html = detailPair('赠送余额', money(b.currency, b.granted)) + detailPair('充值余额', money(b.currency, b.toppedUp));
     if (spend && spend.currency === b.currency) {
-      html += detailPair('今天花费', money(b.currency, spend.today), '近 7 天 ' + money(b.currency, spend.week) +
-        (spend.trackedSince ? ' · 从 ' + shortDate(spend.trackedSince) + ' 开始记录' : ''));
+      html += detailPair('近 7 天花费', money(b.currency, spend.week), spend.trackedSince ? '从 ' + shortDate(spend.trackedSince) + ' 开始记录' : '');
       html += '<div class="detail"><div class="detailHead"><span>24 小时余额</span></div>' + sparkHtml(spend.day) + '</div>';
     }
-    html += detailPair('调用状态', q.available === false ? '余额不足' : '可以正常调用');
-    if (q.observedAt) html += '<div class="note">' + ageText(q.observedAt) + '查询 · 每 10 分钟更新 · 花费按余额变化估算</div>';
+    if (q.observedAt) html += '<div class="note">' + ago(q.observedAt) + '查询 · 每 10 分钟更新 · 花费按余额变化估算</div>';
     html += '<div class="dsActs"><button class="footBtn" data-ds="refresh">立即刷新</button>' +
       '<button class="footBtn" data-ds="topup">去充值</button><button class="footBtn" data-ds="usage">用量明细</button></div>';
     return '<div class="details">' + html + '</div>';
@@ -911,26 +971,24 @@
     const minutes = Math.max(0, Math.round((ms - Date.now()) / 60000));
     if (minutes < 60) return '还有 ' + minutes + ' 分钟';
     const hours = Math.floor(minutes / 60);
-    if (hours < 48) return '还有 ' + hours + ' 小时 ' + (minutes % 60) + ' 分';
-    return '还有 ' + Math.round(hours / 24) + ' 天';
+    if (hours < 24) return '还有 ' + hours + ' 小时' + (minutes % 60 ? ' ' + (minutes % 60) + ' 分' : '');
+    return '还有 ' + Math.round(minutes / 1440) + ' 天';
   }
 
-  function fullReset(ms) {
-    const at = new Date(ms);
-    return (at.getMonth() + 1) + ' 月 ' + at.getDate() + ' 日 ' + WEEKDAYS[at.getDay()] + ' ' + pad(at.getHours()) + ':' + pad(at.getMinutes());
-  }
-
-  function detailRow(label, w) {
-    const used = w.reset ? '剩 <b>100%</b>' : '已用 <b>' + Math.round(w.usedPercent) + '%</b>';
-    const sub = w.reset ? '已重置，下次使用后开始计时' : w.resetsAt ? untilText(w.resetsAt) + ' · ' + fullReset(w.resetsAt) + ' 重置' : '';
-    return '<div class="detail"><div class="detailHead"><span>' + label + '</span><span>' + used + '</span></div>' +
-      (sub ? '<div class="detailSub">' + sub + '</div>' : '') + '</div>';
+  // 上面已经写了剩多少、几点重置的，这里只补还有多久；上面没列出来的，才写剩多少。
+  function detailRow(label, w, listed) {
+    const left = '剩 <b>' + Math.round(100 - w.usedPercent) + '%</b>';
+    if (w.reset) return detailPair(label, listed ? '下次使用后开始计时' : '剩 100%', listed ? '' : '已重置，下次使用后开始计时');
+    if (listed) return w.resetsAt ? detailPair(label, untilText(w.resetsAt)) : '';
+    return '<div class="detail"><div class="detailHead"><span>' + label + '</span><span>' + left + '</span></div>' +
+      (w.resetsAt ? '<div class="detailSub">' + untilText(w.resetsAt) + ' · ' + resetText(w.resetsAt) + '</div>' : '') + '</div>';
   }
 
   // Everything known about one platform's limits, with where it came from.
   function detailsHtml(q) {
-    let html = q.windows.map((w) => detailRow((w.groupShort ? esc(w.groupShort) + ' ' : '') + WINDOW_LABEL[w.kind], w)).join('');
-    for (const e of q.extras || []) html += detailRow(e.label, e);
+    const listed = listedGroups(q);
+    let html = q.windows.map((w) => detailRow((w.groupShort ? esc(w.groupShort) + ' ' : '') + WINDOW_LABEL[w.kind], w, listed.includes(w.group))).join('');
+    for (const e of q.extras || []) html += detailRow(e.label, e, false);
     if (q.extraUsage && q.extraUsage.usedPercent !== null) {
       html += '<div class="detail"><div class="detailHead"><span>额外用量</span><span>本月已用 <b>' + Math.round(q.extraUsage.usedPercent) + '%</b></span></div></div>';
     }
@@ -948,7 +1006,7 @@
       html += '<div class="detail"><div class="detailHead"><span>额外积分</span><span>' + (q.credits.unlimited ? '不限量' : '余额 <b>' + esc(q.credits.balance) + '</b>') + '</span></div></div>';
     }
     if (q.observedAt) {
-      html += '<div class="note">数据' + ageText(q.observedAt) + '更新 · ' + sourceOf(q) + '</div>';
+      html += '<div class="note">' + ago(q.observedAt) + '更新 · ' + sourceOf(q) + '</div>';
     }
     return '<div class="details">' + html + '</div>';
   }
@@ -1032,8 +1090,8 @@
           if (expanded === id) body += balanceDetailsHtml(q);
         } else if (q && q.windows.length) {
           body = metersHtml(q);
-          if (q.stale) body += '<div class="note">' + (STALE_NOTE[q.stale] || '暂时沿用') + ' ' + ageText(q.observedAt) + '的额度，会自动重试</div>';
-          else if (id === 'codex' && q.observedAt && Date.now() - q.observedAt > STALE_MS) body += '<div class="note">额度来自 ' + ageText(q.observedAt) + '的最后一次使用</div>';
+          if (q.stale) body += '<div class="note">' + (STALE_NOTE[q.stale] || '暂时沿用') + ' ' + ago(q.observedAt) + '的额度，会自动重试</div>';
+          else if (id === 'codex' && q.observedAt && Date.now() - q.observedAt > STALE_MS) body += '<div class="note">额度来自 ' + ago(q.observedAt) + '的最后一次使用</div>';
           if (expanded === id) body += detailsHtml(q);
         } else if (q && q.kind === 'usage' && q.state === 'ok') {
           body = usageHtml(q);
@@ -1242,7 +1300,8 @@
 
   const clearableRows = () => [...document.querySelectorAll('#items .item.clearable:not(.burning)')];
 
-  $('items').addEventListener('click', (event) => {
+  for (const id of ['items', 'scroll']) $(id).addEventListener('scroll', syncFades, { passive: true });
+  document.querySelector('.tray').addEventListener('click', (event) => {
     const action = event.target.closest('[data-act]')?.dataset.act;
     if (action === 'connect') {
       send({ kind: 'openPreferences', section: 'connect' });
@@ -1309,6 +1368,7 @@
     const m = Math.max(0, Math.floor(ms / 60000));
     if (m < 60) return m + ' 分钟';
     const h = Math.floor(m / 60);
+    if (h >= 24) return Math.floor(h / 24) + ' 天';
     return h + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : '');
   }
   // 正在做的那件放最上面，其余按记下的先后。
@@ -1376,6 +1436,7 @@
       '</div>' +
       '<div class="drawerActs">' +
         (t.focus ? '<button class="linkBtn" data-task-act="putdown">先放下</button>' : '<button class="linkBtn" data-task-act="focus">开始做</button>') +
+        '<button class="linkBtn" data-task-act="rename">改名</button>' +
         (t.mutedToday ? '' : '<button class="linkBtn" data-task-act="mute">今天不再提醒</button>') +
         '<button class="linkBtn danger" data-task-act="remove">' + (confirmRemove === t.id ? '确定删除？' : '删除') + '</button>' +
       '</div>' +
@@ -1431,13 +1492,13 @@
       : t.every ? '<span class="every">每 ' + everyText(t.every) + '</span>' : '';
     const title = renaming === t.id
       ? '<textarea class="renameInput" data-rename rows="1" maxlength="200" spellcheck="false" aria-label="改名">' + esc(t.text) + '</textarea>'
-      : '<div class="taskTitle" data-task-act="rename" title="点一下改名">' + esc(t.text) + '</div>';
+      : '<div class="taskTitle">' + esc(t.text) + '</div>';
     return '<div class="task' + (t.focus ? ' now' : '') + (openTask === t.id ? ' open' : '') + '" data-task="' + esc(t.id) + '">' +
       '<div class="taskBody burnable" data-task-act="row">' +
         '<button class="tick" data-task-act="done" aria-label="做完了" title="做完了">' + TICK_ICON + '</button>' +
         '<div class="taskText">' + title + '<div class="taskMeta' + (stale ? ' stale' : '') + (flash ? ' flash' : '') + '">' + esc(meta) + '</div></div>' +
         right +
-        '<button class="taskMore" data-task-act="more" aria-label="更多" title="提醒时间、删除">' + MORE_ICON + '</button>' +
+        '<button class="taskMore" data-task-act="more" aria-label="更多" title="改名、提醒时间、删除">' + MORE_ICON + '</button>' +
       '</div>' + (openTask === t.id ? drawerHtml(t) : '') + '</div>';
   }
 
@@ -1683,7 +1744,8 @@
 
   window.__prepareOpen = (max) => {
     if (max > 0) maxHeight = max;
-    $('root').scrollTop = 0;
+    $('scroll').scrollTop = 0;
+    $('items').scrollTop = 0;
     expanded = null;
     customizing = false;
     lastPicker = null;

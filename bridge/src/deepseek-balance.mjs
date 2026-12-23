@@ -113,12 +113,16 @@ export function spendingFrom(points, now = Date.now()) {
   };
 }
 
-export async function deleteKey() {
-  await run('/usr/bin/security', ['delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT]);
+const NOT_IN_KEYCHAIN = 44;   // 钥匙串里本来就没有，也算删掉了
+/** 返回删掉了没有。没删掉时余额和花费记录都留着，由页面告诉你。 */
+export async function deleteKey(command = run) {
+  const code = await command('/usr/bin/security', ['delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT]);
+  if (code !== 0 && code !== NOT_IN_KEYCHAIN) return false;
   lastGood = null;
   history = [];
   reading = { state: 'no_key', balances: [], observedAt: null };
   persist();
+  return true;
 }
 
 /** Whether a key is saved; reads only the item's attributes, not the key. */

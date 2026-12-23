@@ -50,3 +50,13 @@ test('spending counts drops between readings and ignores top-ups', async () => {
   assert.deepEqual(s.day.map((p) => p.total), [85, 120, 118.5]);
   assert.deepEqual(spendingFrom([], now).day, []);
 });
+
+// 钥匙串拒绝删除时，Key 还在：不能说删掉了，也不能把花费记录清掉。
+test('a key the keychain refuses to delete keeps its balance history, and says so', async () => {
+  const { deleteKey } = await import('../src/deepseek-balance.mjs');
+  const before = fs.readdirSync(dir).map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]);
+  assert.equal(await deleteKey(async () => 51), false, '退出码不是 0 或 44 就是没删掉');
+  assert.deepEqual(fs.readdirSync(dir).map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]), before, '没删掉时不要动存下来的余额记录');
+  assert.equal(await deleteKey(async () => 44), true, '钥匙串里本来就没有，算删掉了');
+  assert.equal(await deleteKey(async () => 0), true);
+});

@@ -10,6 +10,7 @@ final class AlertCenter: NSObject, UNUserNotificationCenterDelegate {
 
     /// 点了某条通知：打开对应的对话。
     var openSession: ((String) -> Void)?
+    var openPanel: (() -> Void)?
 
     /// 额度恢复的通知上带的按钮：打开 Codex 对话并填好「继续」，由用户发送。
     private static let resumeID = "resume"
@@ -122,6 +123,9 @@ final class AlertCenter: NSObject, UNUserNotificationCenterDelegate {
             DispatchQueue.main.async { ResumeTask.open(link) }
         } else if let session = info["session"] as? String {
             DispatchQueue.main.async { self.openSession?(session) }
+        } else if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            // 手上的事、额度这些不属于哪个对话：点了就打开面板。
+            DispatchQueue.main.async { self.openPanel?() }
         }
         completionHandler()
     }
