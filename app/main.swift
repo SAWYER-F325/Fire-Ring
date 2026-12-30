@@ -23,6 +23,7 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     private let canvas = NSSize(width: 560, height: 440)
 
     private var panel: NSPanel!
+    private var webRoot: NSView!
     private var web: WKWebView!
     private var screen: NSScreen!
 
@@ -45,6 +46,12 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     private var lastPointerSent: CFTimeInterval = 0
     private var watchdog: Timer?
     private var failedChecks = 0
+    private var blankRenderChecks = 0
+    private var lastVisualCheckAt: CFTimeInterval = 0
+    private var lastVisualSnapshotAt: CFTimeInterval = 0
+    private var wakeCheckWork: DispatchWorkItem?
+    private var webCreatedAt: CFTimeInterval = 0
+    private var screensSleptAt: CFTimeInterval = 0
     private var screensAsleep = false
     private var reloadBackoff: CFTimeInterval = 0
     private var nextReloadAt: CFTimeInterval = 0
@@ -110,21 +117,7 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             object: nil
         )
 
-        let controller = WKUserContentController()
-        controller.add(self, name: "ui")
-        let geometry = "window.__NOTCH__ = \(notchGeometryJSON());"
-        controller.addUserScript(
-            WKUserScript(source: geometry, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        )
-        controller.addUserScript(tokenScript())
-
-        let config = WKWebViewConfiguration()
-        config.userContentController = controller
-
-        web = AcceptsFirstMouseWebView(frame: .zero, configuration: config)
-        web.setValue(false, forKey: "drawsBackground")
-        web.allowsMagnification = false
-        web.navigationDelegate = self
+        web = makeIslandWebView()
 
         panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: canvas),
@@ -145,18 +138,14 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         panel.ignoresMouseEvents = true
         let root = FlippedView(frame: NSRect(origin: .zero, size: canvas))
         root.autoresizesSubviews = false
-        web.frame = NSRect(origin: .zero, size: canvas)
+        webRoot = root
         root.addSubview(web)
         panel.contentView = root
         windowHeight = fittedHeight(for: shapeSize)
         positionCanvas()
         panel.orderFrontRegardless()
 
-        guard let url = Bundle.main.url(forResource: "index", withExtension: "html") else {
-            NSLog("Fire Ring: index.html missing")
-            return
-        }
-        web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        loadIslandPage()
 
         setupStatusItem()
         setupCapture()
@@ -203,14 +192,98 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         }
     }
 
+    private func makeIslandWebView() -> WKWebView {
+        let controller = WKUserContentController()
+        controller.add(self, name: "ui")
+        let geometry = "window.__NOTCH__ = \(notchGeometryJSON());"
+        controller.addUserScript(
+            WKUserScript(source: geometry, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        controller.addUserScript(tokenScript())
+
+        let config = WKWebViewConfiguration()
+        config.userContentController = controller
+        config.websiteDataStore = .nonPersistent()
+
+        let view = AcceptsFirstMouseWebView(frame: NSRect(origin: .zero, size: canvas), configuration: config)
+        view.setValue(false, forKey: "drawsBackground")
+        view.allowsMagnification = false
+        view.navigationDelegate = self
+        webCreatedAt = CACurrentMediaTime()
+        return view
+    }
+
+    private func loadIslandPage() {
+        guard let url = Bundle.main.url(forResource: "index", withExtension: "html") else {
+            NSLog("Fire Ring: index.html missing")
+            return
+        }
+        web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+
+    /// Destroys the old WKWebView and builds a fresh one with a non-persistent
+    /// data store, freeing any leaked WebContent process or detached compositor
+    /// surface that a plain reload() cannot cure.
+    private func rebuildIslandWebView(reason: String) {
+        NSLog("Fire Ring: rebuilding island WebView (%@)", reason)
+        wakeCheckWork?.cancel()
+        wakeCheckWork = nil
+        if let old = web {
+            old.stopLoading()
+            old.navigationDelegate = nil
+            old.configuration.userContentController.removeScriptMessageHandler(forName: "ui")
+            old.removeFromSuperview()
+        }
+        let fresh = makeIslandWebView()
+        web = fresh
+        webRoot.addSubview(fresh)
+        lastFullscreen = nil
+        lastHoverInside = false
+        enclosedInside = false
+        failedChecks = 0
+        blankRenderChecks = 0
+        lastVisualCheckAt = 0
+        lastVisualSnapshotAt = 0
+        loadIslandPage()
+        if panel.alphaValue > 0 {
+            panel.orderFrontRegardless()
+        }
+    }
+
     @objc private func screensSlept() {
         screensAsleep = true
+        screensSleptAt = CACurrentMediaTime()
+        wakeCheckWork?.cancel()
+        wakeCheckWork = nil
+        callJS("window.__setPaused && window.__setPaused(true)")
     }
 
     @objc private func resync() {
+        let now = CACurrentMediaTime()
+        let sleptDuration = screensSleptAt > 0 ? (now - screensSleptAt) : 0
         screensAsleep = false
+        screensSleptAt = 0
+        lastVisualCheckAt = 0
+        // After a long sleep (>30 min) on an older WebView (>6 h), recycle cleanly
+        // so WebKit's compositor layer and WebContent memory start fresh.
+        if sleptDuration >= 1800 && (now - webCreatedAt) >= 21_600 {
+            rebuildIslandWebView(reason: "long sleep wake refresh")
+            settings.resync()
+            return
+        }
+        callJS("window.__setPaused && window.__setPaused(false)")
         callJS("window.__resync && window.__resync()")
+        if panel.alphaValue > 0 {
+            panel.orderFrontRegardless()
+        }
         settings.resync()
+        // Coalesce didWake + screensDidWake so one transient wake frame cannot count twice.
+        wakeCheckWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.checkVisualRender(force: true)
+        }
+        wakeCheckWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
     }
 
     private func checkPage() {
@@ -220,24 +293,90 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             failedChecks = 0
             return
         }
+        let targetWeb = web
         web.evaluateJavaScript("window.__lastSync ? window.__lastSync() : -1") { [weak self] value, error in
-            guard let self else { return }
+            guard let self, self.web === targetWeb else { return }
             let silence = (value as? NSNumber)?.doubleValue ?? -1
             self.failedChecks = error == nil ? 0 : self.failedChecks + 1
             guard silence > 60_000 || self.failedChecks >= 3 else {
-                self.reloadBackoff = 0   // healthy again
+                if self.blankRenderChecks == 0 && CACurrentMediaTime() >= self.nextReloadAt {
+                    self.reloadBackoff = 0
+                }
+                self.checkVisualRender(force: false)
                 return
             }
-            // A reload that does not cure it waits longer before the next one:
+            // A rebuild that does not cure it waits longer before the next one:
             // 1, 2, 4 ... up to 15 minutes.
             let now = CACurrentMediaTime()
             guard now >= self.nextReloadAt else { return }
             self.reloadBackoff = min(max(self.reloadBackoff * 2, 60), 900)
             self.nextReloadAt = now + self.reloadBackoff
-            NSLog("Fire Ring: page stuck (silent %.0f ms, %d failed checks), reloading", silence, self.failedChecks)
-            self.failedChecks = 0
-            self.web.reload()
+            NSLog("Fire Ring: page stuck (silent %.0f ms, %d failed checks), rebuilding", silence, self.failedChecks)
+            self.rebuildIslandWebView(reason: "page stuck")
         }
+    }
+
+    /// Samples a tiny patch of the top-center obsidian bar inside the WebView
+    /// (zero macOS permissions). If two consecutive checks produce an empty
+    /// transparent image while the island should be visible, rebuild the WebView.
+    private func checkVisualRender(force: Bool) {
+        guard !screensAsleep,
+              panel.alphaValue > 0,
+              panel.occlusionState.contains(.visible),
+              shapeSize.width >= 100,
+              shapeSize.height >= 24 else {
+            blankRenderChecks = 0
+            return
+        }
+        let now = CACurrentMediaTime()
+        guard now - webCreatedAt > 10 else { return }
+        guard now - lastVisualSnapshotAt >= 15 else { return }
+        if !force && blankRenderChecks == 0 && (now - lastVisualCheckAt) < 300 { return }
+        lastVisualCheckAt = now
+        lastVisualSnapshotAt = now
+
+        let config = WKSnapshotConfiguration()
+        let sampleY: CGFloat = web.isFlipped ? 6 : max(0, canvas.height - 22)
+        config.rect = CGRect(x: canvas.width / 2 - 20, y: sampleY, width: 40, height: 16)
+        config.snapshotWidth = 10
+        config.afterScreenUpdates = false
+        let targetWeb = web
+        web.takeSnapshot(with: config) { [weak self] image, error in
+            guard let self, self.web === targetWeb, !self.screensAsleep, self.panel.alphaValue > 0 else { return }
+            if error == nil, let image, Self.hasVisiblePixels(image) {
+                self.blankRenderChecks = 0
+                self.reloadBackoff = 0
+                return
+            }
+            self.blankRenderChecks += 1
+            if self.blankRenderChecks < 2 { return }
+            let t = CACurrentMediaTime()
+            guard t >= self.nextReloadAt else { return }
+            self.reloadBackoff = min(max(self.reloadBackoff * 2, 60), 900)
+            self.nextReloadAt = t + self.reloadBackoff
+            self.rebuildIslandWebView(reason: "blank render snapshot")
+        }
+    }
+
+    private static func hasVisiblePixels(_ image: NSImage) -> Bool {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
+        let w = cg.width, h = cg.height
+        guard w > 0, h > 0 else { return false }
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        for i in stride(from: 3, to: pixels.count, by: 4) {
+            if pixels[i] > 16 { return true }
+        }
+        return false
     }
 
     /// 全屏 App 里刘海怎么显示由页面按设置决定；这里只告诉它现在是不是全屏。
@@ -318,13 +457,24 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        lastFullscreen = nil   // 页面重新加载后，再告诉它一次
+        if webView === web {
+            lastFullscreen = nil   // 页面重新加载后，再告诉它一次
+        } else if settings.owns(webView) {
+            settings.didFinishLoad()
+        }
     }
 
     /// If WebKit's page process dies, the window would stay blank until restart.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        NSLog("Fire Ring: page process ended, reloading")
-        webView.reload()
+        if webView === web {
+            rebuildIslandWebView(reason: "web content process terminated")
+        } else if settings.owns(webView) {
+            NSLog("Fire Ring: panel process ended, rebuilding")
+            settings.rebuild(config: makePanelWebConfig(), delegate: self)
+        } else {
+            NSLog("Fire Ring: page process ended, reloading")
+            webView.reload()
+        }
     }
 
     private func applyScreen() {
@@ -347,6 +497,9 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         applyScreen()
         callJS("window.__setGeometry && window.__setGeometry(\(notchGeometryJSON()))")
         positionCanvas()
+        if panel.alphaValue > 0 {
+            panel.orderFrontRegardless()
+        }
     }
 
     /// Centred under the notch, flush with the top of the screen. The page sits
@@ -427,7 +580,7 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     }
 
     private func pointerChanged() {
-        guard let panel, panel.alphaValue > 0 else { return }
+        guard !screensAsleep, let panel, panel.alphaValue > 0 else { return }
         let point = NSEvent.mouseLocation
         let moved = hypot(point.x - lastMousePoint.x, point.y - lastMousePoint.y) > 0.5
         lastMousePoint = point
@@ -486,13 +639,17 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
         statusItem = item
+        settings.load(config: makePanelWebConfig(), delegate: self)
+    }
 
+    private func makePanelWebConfig() -> WKWebViewConfiguration {
         let controller = WKUserContentController()
         controller.add(self, name: "panel")
         controller.addUserScript(tokenScript())
         let config = WKWebViewConfiguration()
         config.userContentController = controller
-        settings.load(config: config, delegate: self)
+        config.websiteDataStore = .nonPersistent()
+        return config
     }
 
     private static let statusItemName = "FireFlame"
@@ -574,6 +731,7 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         controller.addUserScript(tokenScript())
         let config = WKWebViewConfiguration()
         config.userContentController = controller
+        config.websiteDataStore = .nonPersistent()
         capture.load(config: config, delegate: self)
     }
 
@@ -586,7 +744,7 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
 
     private func togglePanelFromNotch() {
         if let button = statusItem?.button {
-            settings.toggle(relativeTo: button)
+            settings.toggle(relativeTo: button, fromClick: false)
         } else {
             preferences.show()
         }
@@ -851,11 +1009,61 @@ final class SettingsPanel {
     private var anchorX: CGFloat = 160
     private(set) var isOpen = false
     private var isOpening = false
+    private var openGeneration = 0
+    private var lastClosedByOutsideClickAt: CFTimeInterval = 0
     private var clickMonitors: [Any] = []
     private weak var anchorButton: NSStatusBarButton?
+    private weak var clipView: NSView?
+
+    func owns(_ webView: WKWebView) -> Bool {
+        webView === web
+    }
+
+    func didFinishLoad() {
+        guard isOpen else { return }
+        web?.evaluateJavaScript("window.__setPanelVisible && window.__setPanelVisible(true)", completionHandler: nil)
+    }
 
     func resync() {
+        guard isOpen else { return }
         web?.evaluateJavaScript("window.__resync && window.__resync()", completionHandler: nil)
+    }
+
+    func rebuild(config: WKWebViewConfiguration, delegate: WKNavigationDelegate) {
+        openGeneration += 1
+        isOpening = false
+        let preservedFrame = web?.frame ?? NSRect(
+            x: 0,
+            y: (clipView?.bounds.height ?? maxContentHeight) - maxContentHeight,
+            width: width,
+            height: maxContentHeight
+        )
+        if let old = web {
+            old.stopLoading()
+            old.navigationDelegate = nil
+            old.configuration.userContentController.removeScriptMessageHandler(forName: "panel")
+            old.removeFromSuperview()
+        }
+        let fresh = AcceptsFirstMouseWebView(frame: preservedFrame, configuration: config)
+        fresh.setValue(false, forKey: "drawsBackground")
+        fresh.navigationDelegate = delegate
+        fresh.autoresizingMask = [.minYMargin]
+        clipView?.addSubview(fresh)
+        web = fresh
+        if !isOpen {
+            window.alphaValue = 0
+            window.ignoresMouseEvents = true
+            window.orderFrontRegardless()
+        }
+        if let url = Bundle.main.url(forResource: "panel", withExtension: "html") {
+            fresh.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        }
+        if !isOpen {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, !self.isOpen else { return }
+                self.window.orderOut(nil)
+            }
+        }
     }
 
     func load(config: WKWebViewConfiguration, delegate: WKNavigationDelegate) {
@@ -886,6 +1094,7 @@ final class SettingsPanel {
         web.frame = full
         web.autoresizingMask = [.minYMargin]
         clip.addSubview(web)
+        clipView = clip
 
         let surface = makeGlass(frame: full, cornerRadius: cornerRadius, material: .popover, content: clip)
         surface.autoresizingMask = [.width, .height]
@@ -1073,21 +1282,34 @@ final class SettingsPanel {
         window.setFrameTopLeftPoint(NSPoint(x: cardX - sideMargin, y: top + topMargin))
     }
 
-    func toggle(relativeTo button: NSStatusBarButton) {
+    func toggle(relativeTo button: NSStatusBarButton, fromClick: Bool = true) {
         if isOpen {
             close()
             return
         }
-        guard !isOpening else { return }
+        if fromClick {
+            let now = CACurrentMediaTime()
+            if now - lastClosedByOutsideClickAt < 0.35 {
+                lastClosedByOutsideClickAt = 0
+                return
+            }
+        }
+        guard !isOpening, let web else { return }
         // Choose the category and size first, so it opens already the right height.
         isOpening = true
-        guard let web else { return }
+        openGeneration += 1
+        let gen = openGeneration
+        let targetWeb = web
         window.appearance = FireRingTheme.appearance
         position(below: button)
         let ask = LoginItem.shouldAsk ? "true" : "false"
         web.evaluateJavaScript("window.__setLoginAsk && window.__setLoginAsk(\(ask)); window.__prepareOpen && window.__prepareOpen(\(Int(availableHeight)))") { [weak self] value, _ in
             guard let self else { return }
             self.isOpening = false
+            guard self.openGeneration == gen, self.web === targetWeb, !self.isOpen else {
+                targetWeb.evaluateJavaScript("window.__setPanelVisible && window.__setPanelVisible(false)", completionHandler: nil)
+                return
+            }
             if let next = value as? NSNumber, next.doubleValue > 0 { self.jumpToHeight(CGFloat(next.doubleValue)) }
             self.open(relativeTo: button)
         }
@@ -1148,11 +1370,15 @@ final class SettingsPanel {
         watchOutsideClicks()
     }
 
-    func close() {
+    func close(byOutsideClick: Bool = false) {
+        openGeneration += 1
+        isOpening = false
         guard isOpen, let layer = card.layer else { return }
         isOpen = false
+        if byOutsideClick { lastClosedByOutsideClickAt = CACurrentMediaTime() }
         clickMonitors.forEach(NSEvent.removeMonitor)
         clickMonitors = []
+        web?.evaluateJavaScript("window.__setPanelVisible && window.__setPanelVisible(false)", completionHandler: nil)
         layer.removeAllAnimations()
 
         CATransaction.begin()
@@ -1178,20 +1404,29 @@ final class SettingsPanel {
         CATransaction.commit()
     }
 
+    private func isPointOnAnchorButton(_ point: NSPoint) -> Bool {
+        guard let button = anchorButton, let buttonWindow = button.window else { return false }
+        let rect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        guard rect.width > 1, rect.height > 1 else { return false }
+        return rect.insetBy(dx: -4, dy: -4).contains(point)
+    }
+
     private func watchOutsideClicks() {
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
-            self?.close()
+            guard let self else { return }
+            if self.isPointOnAnchorButton(NSEvent.mouseLocation) { return }
+            self.close(byOutsideClick: true)
         }) { clickMonitors.append(monitor) }
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
             guard let self else { return event }
             if event.window === self.window {
                 // The margin around the card belongs to this window but looks like nothing.
-                if !self.card.frame.contains(event.locationInWindow) { self.close() }
+                if !self.card.frame.contains(event.locationInWindow) { self.close(byOutsideClick: true) }
             } else if event.window !== self.anchorButton?.window {
                 // Another window of this app, the notch above all, is "elsewhere" too.
                 // The flame is left alone, so its own click still toggles the panel.
-                self.close()
+                self.close(byOutsideClick: true)
             }
             return event
         }) { clickMonitors.append(monitor) }

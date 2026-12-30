@@ -816,7 +816,9 @@
   window.__jump = (section) => {
     show(section);
   };
-  window.__onShow = () => { dropConfirm(); refresh(); send({ kind: 'notifyStatus' }); };
+  let settingsVisible = false;
+  window.__onShow = () => { settingsVisible = true; dropConfirm(); refresh(); send({ kind: 'notifyStatus' }); };
+  window.__onHide = () => { settingsVisible = false; clearTimeout(timer); timer = null; };
 
   // ── connections ────────────────────────────────────────
   const toolLogo = (t) => '<img class="toolLogo" src="logos/' + esc(t.id) + '.png" alt="" aria-hidden="true">';
@@ -1700,6 +1702,7 @@
         $('tools').innerHTML = '<div class="row"><div class="text"><div class="title">正在启动</div><div class="sub">稍等几秒</div></div></div>';
       }
     }
+    if (!settingsVisible) return;
     const fast = info && info.update && ['checking', 'downloading'].includes(info.update.phase);
     timer = setTimeout(refresh, fast ? 600 : 2500);
   }

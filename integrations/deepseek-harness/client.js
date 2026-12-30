@@ -10,11 +10,22 @@ window.__ModuleLoader__.load({
     const ENDPOINT = 'http://127.0.0.1:47821';
     // Fire Ring 安装插件时把这里换成本机的令牌；后台只认带对令牌的请求。
     const TOKEN = '__FIRE_RING_TOKEN__';
-    const call = (path, options = {}) => fetch(ENDPOINT + path, { ...options, headers: { 'X-Bridge-Token': TOKEN } });
+    const FETCH_TIMEOUT_MS = 4000;
+    const call = (path, options = {}, timeoutMs = FETCH_TIMEOUT_MS) => {
+      const useController = !options.signal && typeof AbortController === 'function';
+      const controller = useController ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      return fetch(ENDPOINT + path, {
+        cache: 'no-store',
+        ...options,
+        headers: { ...(options.headers || {}), 'X-Bridge-Token': TOKEN },
+        ...(controller ? { signal: controller.signal } : {}),
+      }).finally(() => { if (timer) clearTimeout(timer); });
+    };
 
     const log = (message) => {
       try {
-        call('/log?m=' + encodeURIComponent('[plugin] ' + message), { cache: 'no-store' });
+        call('/log?m=' + encodeURIComponent('[plugin] ' + message)).catch(() => {});
       } catch {}
     };
 
@@ -108,12 +119,20 @@ window.__ModuleLoader__.load({
 
         // uiSession.sessionStatus is a Map: sessionId -> { running, pendingInteraction, completionUnread }.
         // 这是 DeepSeek Harness 界面上的实时状态，比它写到硬盘的缓存早一两秒。
+        const statusStore = () => {
+          try {
+            return ctx.get('uiSession.sessionStatus') || ctx.get('uiSession')?.sessionStatus || null;
+          } catch {
+            return null;
+          }
+        };
+
         const readStatus = () => {
           const running = [];
           const pending = [];
           try {
-            const ui = ctx.get('uiSession');
-            const snapshot = ui && ui.sessionStatus && ui.sessionStatus.getSnapshot();
+            const store = statusStore();
+            const snapshot = store && typeof store.getSnapshot === 'function' ? store.getSnapshot() : null;
             if (!snapshot || typeof snapshot.forEach !== 'function') return null;
             snapshot.forEach((status, sessionId) => {
               const id = String(sessionId).replace(/^session-/, '');
@@ -126,20 +145,46 @@ window.__ModuleLoader__.load({
           return { running: running.sort(), pending: pending.sort() };
         };
 
+        let subscribedStore = null;
+        let unsubscribeStore = null;
+        const ensureSubscribed = () => {
+          const store = statusStore();
+          if (store === subscribedStore) return;
+          try { unsubscribeStore?.(); } catch {}
+          unsubscribeStore = null;
+          subscribedStore = store;
+          if (store && typeof store.subscribe === 'function') {
+            try {
+              const off = store.subscribe(() => { report(); });
+              if (typeof off === 'function') unsubscribeStore = off;
+            } catch {}
+          }
+        };
+
         // 一有变化就告诉 Fire Ring；没变化时每 5 秒说一声「插件还在」。
         let lastKey = '';
         let lastSent = 0;
+        let lastAttemptKey = '';
+        let lastAttempt = 0;
         let lastPending = new Set();
         let sending = false;
-        const report = async () => {
+        let connectedLogged = false;
+        const report = async (force = false) => {
+          ensureSubscribed();
           if (sending) return;
           const status = readStatus();
           if (!status) return;
           const key = JSON.stringify(status);
-          if (key === lastKey && Date.now() - lastSent < 5000) return;
+          const now = Date.now();
+          if (!force && key === lastKey && now - lastSent < 5000) return;
+          if (!force && key === lastAttemptKey && now - lastAttempt < 2000) return;
+          lastAttemptKey = key;
+          lastAttempt = now;
           sending = true;
           try {
-            await call('/dsh-live', { method: 'POST', body: JSON.stringify({ v: 2, ...status }) });
+            const response = await call('/dsh-live', { method: 'POST', body: JSON.stringify({ v: 2, ...status }) });
+            if (!response.ok) return;
+            if (!connectedLogged) { connectedLogged = true; log('live status connected'); }
             lastKey = key;
             lastSent = Date.now();
             const pending = new Set(status.pending);
@@ -152,15 +197,19 @@ window.__ModuleLoader__.load({
           }
         };
 
-        try {
-          const store = ctx.get('uiSession')?.sessionStatus;
-          if (store && typeof store.subscribe === 'function') {
-            const off = store.subscribe(() => { report(); });
-            if (typeof off === 'function') ctx.effect(() => off);
-          }
-        } catch {}
-        const fast = setInterval(report, 250);
-        ctx.effect(() => () => clearInterval(fast));
+        ensureSubscribed();
+        const fast = setInterval(() => { report(false); }, 250);
+        const onWake = () => { report(true); };
+        if (typeof window !== 'undefined') window.addEventListener('focus', onWake);
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onWake);
+        ctx.effect(() => () => {
+          clearInterval(fast);
+          try { unsubscribeStore?.(); } catch {}
+          unsubscribeStore = null;
+          subscribedStore = null;
+          if (typeof window !== 'undefined') window.removeEventListener('focus', onWake);
+          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onWake);
+        });
 
         const poll = async () => {
           if (busy) return;

@@ -27,55 +27,94 @@ function completedTurns(boundary) {
   return open ? last - 1 : last;
 }
 
-export function readSessions() {
+const MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const MAX_IDLE = 24;
+const fileCache = new Map(); // fullPath -> { key, session }
+
+function parseSessionFile(full, file, stat) {
+  const key = `${stat.mtimeMs}:${stat.size}`;
+  const hit = fileCache.get(full);
+  if (hit && hit.key === key) return hit.session;
+
+  const json = JSON.parse(fs.readFileSync(full, 'utf8'));
+  const record = json?.record ?? {};
+  const rows = record.rows ?? {};
+  const value = (k) => rows[k]?.val;
+
+  const id = file.slice('session-'.length, -'.json'.length);
+  const boundary = value('turnBoundary') ?? {};
+  const stats = value('sessionStats') ?? {};
+  const questions = value('userQuestions')?.questions ?? {};
+  const metadata = value('sessionListMetadata') ?? {};
+  const title = typeof value('title') === 'string' ? value('title').trim() : '';
+  const cwd = record.identity?.cwd ?? '';
+
+  const session = {
+    id,
+    cwd,
+    project: shortProject(cwd),
+    title,
+    // An open turn is the one signal that means "the agent is working now".
+    running: boundary.openTurnStartSeq !== null && boundary.openTurnStartSeq !== undefined,
+    // 已经结束的轮数。回答很快时（一两秒），可能来不及读到「在跑」，
+    // 轮数增加就说明又完成了一轮。
+    completedTurns: completedTurns(boundary),
+    lastPromptAt: Number(metadata.lastPromptAt ?? 0),
+    pendingQuestions: Array.isArray(questions.active) ? questions.active.length : 0,
+    turns: Number(stats.turns ?? 0),
+    cacheMtime: stat.mtimeMs,
+  };
+  fileCache.set(full, { key, session });
+  return session;
+}
+
+export function readSessions({
+  cacheDir = CACHE_DIR,
+  now = Date.now(),
+  maxAgeMs = MAX_AGE_MS,
+  maxIdle = MAX_IDLE,
+  keepIds = null,
+} = {}) {
+  const resolvedDir = path.resolve(cacheDir);
+  const prefix = resolvedDir.endsWith(path.sep) ? resolvedDir : resolvedDir + path.sep;
   let files;
   try {
-    files = fs.readdirSync(CACHE_DIR).filter((f) => f.startsWith('session-') && f.endsWith('.json'));
+    files = fs.readdirSync(resolvedDir).filter((f) => f.startsWith('session-') && f.endsWith('.json'));
   } catch {
     return [];
   }
 
-  const sessions = [];
+  const present = new Set();
+  const active = [];
+  const idle = [];
+  const cutoff = now - maxAgeMs;
+
   for (const file of files) {
-    const full = path.join(CACHE_DIR, file);
-    let stat;
-    let json;
+    const full = path.join(resolvedDir, file);
+    present.add(full);
+    let session;
     try {
-      stat = fs.statSync(full);
-      json = JSON.parse(fs.readFileSync(full, 'utf8'));
+      const stat = fs.statSync(full);
+      session = parseSessionFile(full, file, stat);
     } catch {
       continue; // a cache file can be mid-rewrite; the next tick reads it again
     }
-
-    const record = json?.record ?? {};
-    const rows = record.rows ?? {};
-    const value = (key) => rows[key]?.val;
-
-    const id = file.slice('session-'.length, -'.json'.length);
-    const boundary = value('turnBoundary') ?? {};
-    const stats = value('sessionStats') ?? {};
-    const questions = value('userQuestions')?.questions ?? {};
-    const metadata = value('sessionListMetadata') ?? {};
-    const title = typeof value('title') === 'string' ? value('title').trim() : '';
-    const cwd = record.identity?.cwd ?? '';
-
-    sessions.push({
-      id,
-      cwd,
-      project: shortProject(cwd),
-      title,
-      // An open turn is the one signal that means "the agent is working now".
-      running: boundary.openTurnStartSeq !== null && boundary.openTurnStartSeq !== undefined,
-      // 已经结束的轮数。回答很快时（一两秒），可能来不及读到「在跑」，
-      // 轮数增加就说明又完成了一轮。
-      completedTurns: completedTurns(boundary),
-      lastPromptAt: Number(metadata.lastPromptAt ?? 0),
-      pendingQuestions: Array.isArray(questions.active) ? questions.active.length : 0,
-      turns: Number(stats.turns ?? 0),
-      cacheMtime: stat.mtimeMs,
-    });
+    const isActive = session.running || session.pendingQuestions > 0 || Boolean(keepIds && keepIds.has(session.id));
+    if (isActive) {
+      active.push(session);
+      continue;
+    }
+    // Use lastPromptAt when present so a bulk cache rewrite by DSH does not resurrect weeks-old sessions.
+    const activityAt = session.lastPromptAt > 0 ? session.lastPromptAt : session.cacheMtime;
+    if (activityAt >= cutoff) idle.push({ session, activityAt });
   }
-  return sessions;
+
+  for (const key of fileCache.keys()) {
+    if (key.startsWith(prefix) && !present.has(key)) fileCache.delete(key);
+  }
+
+  idle.sort((a, b) => b.activityAt - a.activityAt);
+  return [...active, ...idle.slice(0, maxIdle).map((entry) => entry.session)];
 }
 
 /** The session whose conversation the user most recently typed into. */
