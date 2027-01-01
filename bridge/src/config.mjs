@@ -1,18 +1,18 @@
 // Where Fire Ring keeps its files, and the settings the user can change.
 //
-// Everything lives in one folder, ~/Library/Application Support/Fire Ring:
+// Everything lives in one folder, ~/Library/Application Support/Fire Ring
+// (%LOCALAPPDATA%\Fire Ring on Windows):
 //   token         lets the app's own pages talk to the bridge
 //   state.json    notch switches and which completions were cleared
 //   config.json   network and update settings (this file's concern)
 //   tasks.json    the things on your plate (tasks.mjs)
 //   updates/      downloaded updates waiting to be installed
 import fs from 'node:fs';
-import os from 'node:os';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { dataDir, replaceFile } from './platform.mjs';
 
-export const DATA_DIR = process.env.FIRE_RING_DATA_DIR
-  || path.join(os.homedir(), 'Library', 'Application Support', 'Fire Ring');
+export const DATA_DIR = dataDir();
 export const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 export const STATE_FILE = path.join(DATA_DIR, 'state.json');
 export const TOKEN_FILE = path.join(DATA_DIR, 'token');
@@ -37,7 +37,7 @@ function readRepoVersion() {
 }
 
 // proxy.mode:
-//   system   use the HTTP(S) proxy set in macOS network settings, if any
+//   system   use the HTTP(S) proxy set in the system's network settings, if any
 //   custom   use proxy.url and nothing else, with no fallback
 //   direct   connect without a proxy
 //   off      no network at all: nothing leaves this Mac
@@ -71,11 +71,12 @@ const DEFAULTS = {
   theme: 'dark',
 };
 
-// 提示音：Fire Ring 原创音效（随 App 打包）和 macOS 自带的提示音。
+// 提示音：Fire Ring 原创音效（随 App 打包），加上 macOS 或 Windows 自带的提示音。
 export const SOUND_IDS = [
   'fr-rise', 'fr-arp', 'fr-crystal', 'fr-drop', 'fr-kalimba', 'fr-chord', 'fr-spark',
   'fr-call', 'fr-ask', 'fr-door', 'fr-knock', 'fr-pulse', 'fr-ember',
   ...['Glass', 'Hero', 'Ping', 'Pop', 'Tink', 'Purr', 'Submarine', 'Blow', 'Bottle', 'Frog', 'Funk', 'Morse', 'Sosumi', 'Basso'].map((n) => 'mac-' + n),
+  ...['notify', 'message', 'calendar', 'chimes', 'chord', 'ding', 'tada'].map((n) => 'win-' + n),
   'none',
 ];
 const REMIND_MINUTES = [0, 5, 10, 30];
@@ -111,6 +112,7 @@ export function normalizeAlerts(raw = {}) {
       done: SOUND_IDS.includes(sounds.done) ? sounds.done : 'fr-arp',
     },
     volume: Number.isFinite(volume) ? Math.max(0, Math.min(100, Math.round(volume))) : 60,
+    muted: r.muted === true,   // 只关声音，音量留着；刘海和通知照常
     notify: {
       wait: notify.wait !== false,
       done: notify.done === true,
@@ -231,7 +233,7 @@ export function writeSecret(file, text) {
   const temp = file + '.' + crypto.randomUUID() + '.tmp';
   try {
     fs.writeFileSync(temp, text, { mode: 0o600, flag: 'wx' });
-    fs.renameSync(temp, file);
+    replaceFile(temp, file);
   } catch (error) {
     try { fs.rmSync(temp, { force: true }); } catch { /* keep the original error */ }
     throw error;

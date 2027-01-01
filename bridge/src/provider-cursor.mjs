@@ -1,10 +1,12 @@
-// Cursor agent sessions: real-time lifecycle hooks (via POST /hook?provider=cursor)
+// Grok Build (Cursor until 2026-11-30; its folders, hooks and links kept that name) sessions: real-time lifecycle hooks (via POST /hook?provider=cursor)
 // combined with local agent transcript logs (~/.cursor/projects/*/agent-transcripts/).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DATA_DIR } from './config.mjs';
+import { WINDOWS, appSupport, plainFolder } from './platform.mjs';
 import { windowOf } from './window.mjs';
+import { WAIT_KEEP_MS } from './status.mjs';
 import { follow, forgetOthers } from './log-follow.mjs';
 
 let DatabaseSync = null;
@@ -16,9 +18,10 @@ const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const STALE_MS = 20 * 60 * 1000;
 const MAX_FILES = 24;
 const CURSOR_BUNDLE = 'com.todesktop.230313mzl4w4u92';
+const NAME = 'Grok Build';
 
 const cursorHome = () => process.env.FIRE_RING_CURSOR_HOME || path.join(os.homedir(), '.cursor');
-const liveHooks = new Map();   // conversation_id -> { id, title, cwd, running, waiting, quietEnd, updatedAt }
+const liveHooks = new Map();   // conversation_id -> { id, title, cwd, running, waiting, quietEnd, transcript, updatedAt }
 
 function cleanTitle(raw) {
   if (!raw || typeof raw !== 'string') return '';
@@ -41,12 +44,24 @@ function textOf(content) {
     .join(' ');
 }
 
-function openTarget(cwd) {
-  if (cwd && fs.existsSync(cwd)) {
-    return { kind: 'url', value: 'cursor://file' + encodeURI(cwd) };
-  }
-  return { kind: 'app', value: CURSOR_BUNDLE };
+/**
+ * The link to a conversation, given by Cursor's staff but not in its documents
+ * (forum.cursor.com/t/181284). Not the folder's own link: that may open an editor
+ * window, which takes over the hooks of a conversation still running (/t/181131).
+ */
+function openTarget(id) {
+  return /^[A-Za-z0-9-]{1,128}$/.test(id)
+    ? { kind: 'url', value: 'cursor://anysphere.cursor-deeplink/agent?id=' + id }
+    : { kind: 'app', value: CURSOR_BUNDLE };
 }
+
+const writtenAt = (file) => {
+  try {
+    return file ? fs.statSync(file).mtimeMs : 0;
+  } catch {
+    return 0;
+  }
+};
 
 /** Records a live event relayed from ~/.cursor/hooks.json. */
 export function recordCursorHook(payload, now = Date.now()) {
@@ -56,9 +71,11 @@ export function recordCursorHook(payload, now = Date.now()) {
   const event = String(payload.hook_event_name || payload.event || '').trim();
   const prev = liveHooks.get(id) || { id, title: '', cwd: '', running: false, waiting: false, quietEnd: false, updatedAt: now };
   const roots = Array.isArray(payload.workspace_roots) ? payload.workspace_roots : [];
-  const cwd = String(roots[0] || payload.cwd || prev.cwd || '');
+  const cwd = plainFolder(String(roots[0] || payload.cwd || prev.cwd || ''));
   const promptTitle = cleanTitle(payload.prompt || payload.user_prompt || '');
-  const title = prev.title || promptTitle || (cwd ? path.basename(cwd) : 'Cursor 会话');
+  const title = prev.title || promptTitle || (cwd ? path.basename(cwd) : NAME + ' 会话');
+
+  const transcript = typeof payload.transcript_path === 'string' ? payload.transcript_path : prev.transcript;
 
   let { running, waiting, quietEnd } = prev;
   if (event === 'beforeSubmitPrompt') {
@@ -75,7 +92,7 @@ export function recordCursorHook(payload, now = Date.now()) {
     quietEnd = st === 'aborted' || st === 'cancelled' || st === 'error';
   }
 
-  liveHooks.set(id, { id, title, cwd, running, waiting, quietEnd, updatedAt: now });
+  liveHooks.set(id, { id, title, cwd, running, waiting, quietEnd, transcript, updatedAt: now });
   return true;
 }
 
@@ -148,15 +165,15 @@ function transcriptSession({ lines, title, lastRole }, file, { projectSlug, mtim
   return {
     id,
     provider: 'cursor',
-    providerName: 'Cursor',
-    title: title || projectLabel || 'Cursor 会话',
+    providerName: NAME,
+    title: title || projectLabel || NAME + ' 会话',
     project: projectLabel,
     cwd: '',
     userLast: lastRole === 'user',
     waiting: false,
     quietEnd: false,
     updatedAt: mtime,
-    open: { kind: 'app', value: CURSOR_BUNDLE },
+    open: openTarget(id),
   };
 }
 
@@ -175,18 +192,20 @@ export function readCursorSessions(now = Date.now()) {
   }
 
   for (const [id, h] of liveHooks) {
-    if (now - h.updatedAt > MAX_AGE_MS) {
+    if (now - h.updatedAt > (h.waiting ? WAIT_KEEP_MS : MAX_AGE_MS)) {
       liveHooks.delete(id);
       continue;
     }
-    const stale = h.running && now - h.updatedAt >= STALE_MS;
     const base = byId.get(id);
+    // On Windows only the start and the end are reported; in between, the transcript grows.
+    const seen = WINDOWS ? Math.max(h.updatedAt, base?.updatedAt || 0, writtenAt(h.transcript)) : h.updatedAt;
+    const stale = h.running && now - seen >= STALE_MS;
     const cwd = h.cwd || base?.cwd || '';
-    const title = h.title || base?.title || (cwd ? path.basename(cwd) : 'Cursor 会话');
+    const title = h.title || base?.title || (cwd ? path.basename(cwd) : NAME + ' 会话');
     byId.set(id, {
       id,
       provider: 'cursor',
-      providerName: 'Cursor',
+      providerName: NAME,
       title,
       project: cwd || base?.project || '',
       cwd,
@@ -195,7 +214,7 @@ export function readCursorSessions(now = Date.now()) {
       quietEnd: h.quietEnd || stale,
       stale,
       updatedAt: Math.max(h.updatedAt, base?.updatedAt || 0),
-      open: openTarget(cwd),
+      open: openTarget(id),
     });
   }
 
@@ -203,7 +222,7 @@ export function readCursorSessions(now = Date.now()) {
 }
 
 const cursorStorageDb = () => process.env.FIRE_RING_CURSOR_STORAGE_DB
-  || path.join(os.homedir(), 'Library', 'Application Support', 'Cursor', 'User', 'globalStorage', 'state.vscdb');
+  || appSupport('Cursor/User/globalStorage/state.vscdb');
 let cursorPlanCache = { key: '', value: null };
 
 function readCursorMembership() {
@@ -280,7 +299,7 @@ export function readCursorQuota(now = Date.now()) {
 
   return {
     id: 'cursor',
-    name: 'Cursor',
+    name: NAME,
     kind: windows.length ? 'windows' : 'usage',
     state: hasAny ? 'ok' : 'unknown',
     source: windows.length ? 'snapshot' : 'local',

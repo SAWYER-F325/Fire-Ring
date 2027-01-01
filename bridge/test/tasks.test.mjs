@@ -547,8 +547,10 @@ test('HTTP 任务接口校验参数，修改后唤醒长轮询并联动任务提
   server.emit('listening');
   const TOKEN = fs.readFileSync(TASKS_FILE.replace(/tasks\.json$/, 'token'), 'utf8').trim();
   const PLUGIN_TOKEN = fs.readFileSync(TASKS_FILE.replace(/tasks\.json$/, 'plugin-token'), 'utf8').trim();
-  assert.equal(fs.statSync(TASKS_FILE.replace(/tasks\.json$/, 'token')).mode & 0o777, 0o600);
-  assert.equal(fs.statSync(path.dirname(TASKS_FILE)).mode & 0o777, 0o700);
+  if (process.platform !== 'win32') {   // Windows has no such bits
+    assert.equal(fs.statSync(TASKS_FILE.replace(/tasks\.json$/, 'token')).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(path.dirname(TASKS_FILE)).mode & 0o777, 0o700);
+  }
   function call(url, { method = 'POST', body, origin, token = TOKEN } = {}) {
     return new Promise((resolve) => {
       const req = Object.assign(new EventEmitter(), {

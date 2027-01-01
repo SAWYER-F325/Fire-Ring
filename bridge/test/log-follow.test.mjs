@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { useHome } from './home.mjs';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-ring-follow-'));
-process.env.HOME = home;
+useHome(home);
 process.env.CODEX_HOME = path.join(home, '.codex');
 process.env.FIRE_RING_CURSOR_HOME = path.join(home, '.cursor');
 const { readClaudeSessions, readCodexSessions, parseClaude, parseCodex } = await import('../src/providers.mjs');
@@ -86,21 +87,39 @@ test('a cursor session left on a question stops counting as running once stale',
   assert.equal(later.quietEnd, true, 'gone quiet, not finished: no completion alert');
 });
 
-test('a file rewritten in place without growing is read again', () => {
+// Windows stamps files by a clock that moves only every 16 ms.
+const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
+
+test('a file rewritten in place without growing is read again', async () => {
+  await tick();
   fs.writeFileSync(claudeFile, user('one') + done());
   assert.equal(only().running, false);
   const text = fs.readFileSync(claudeFile, 'utf8').replace('"end_turn"', '"tool_use"');
+  await tick();
   fs.writeFileSync(claudeFile, text);
   assert.equal(only().running, true);
 });
 
-test('a same-size file put in place with the old times is read again', () => {
+test('a same-size file put in place with the old times is read again', async () => {
+  await tick();
   fs.writeFileSync(claudeFile, user('one') + done());
   assert.equal(only().running, false);
   const { atime, mtime } = fs.statSync(claudeFile);
   const next = claudeFile + '.new';
+  await tick();
   fs.writeFileSync(next, fs.readFileSync(claudeFile, 'utf8').replace('"end_turn"', '"tool_use"'));
   fs.utimesSync(next, atime, mtime);
   fs.renameSync(next, claudeFile);
   assert.equal(only().running, true);
+});
+
+test('whether a file changed is judged by its length as well as its time', () => {
+  // Two writes within one step of Windows' clock (about 15 ms) bear the same time.
+  const src = new URL('../src/', import.meta.url);
+  for (const name of fs.readdirSync(src).filter((n) => n.endsWith('.mjs'))) {
+    fs.readFileSync(new URL(name, src), 'utf8').split('\n').forEach((line, i) => {
+      const compares = /mtime(?:Ms)?\s*[!=]==|[!=]==\s*[\w.]*mtime/.test(line) || /':'\s*\+\s*[\w.]*mtime|key\s*=.*mtime|mtimeMs\s*\+\s*':'/.test(line);
+      if (compares) assert.match(line, /size/, `${name}:${i + 1} 只比了修改时间，把文件长短也比上`);
+    });
+  }
 });

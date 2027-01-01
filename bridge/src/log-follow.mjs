@@ -75,7 +75,7 @@ export function follow(kind, file, mtime, size, context) {
   let entry = followed.get(key);
   let ino;
   try {
-    ({ ino } = fs.statSync(file));
+    ({ ino } = fs.statSync(file, { bigint: true }));   // Windows' do not fit a number: two files would look like one
   } catch {
     return entry ? entry.result : null;
   }

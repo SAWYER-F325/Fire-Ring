@@ -7,12 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
+import { useHome } from './home.mjs';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-ring-dismiss-'));
 const dataDir = path.join(home, 'data');
 const port = 47000 + Math.floor(Math.random() * 800);
+useHome(home);
 Object.assign(process.env, {
-  HOME: home,
   CODEX_HOME: path.join(home, '.codex'),
   FIRE_RING_DATA_DIR: dataDir,
   FIRE_RING_PORT: String(port),

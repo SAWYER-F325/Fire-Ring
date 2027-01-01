@@ -41,6 +41,7 @@ final class BridgeProcess {
 
     func stop() {
         stopping = true
+        BridgeToken.bridgeStopped()
         process?.terminate()
     }
 
@@ -80,6 +81,7 @@ final class BridgeProcess {
         }
         do {
             startedAt = Date()
+            BridgeToken.bridgeStarting()
             try process.run()
             self.process = process
         } catch {
@@ -88,12 +90,14 @@ final class BridgeProcess {
     }
 
     /// Restarts after a short wait that grows while it keeps failing at once.
-    /// Exit 3 means another copy already serves the port, so it waits longer.
+    /// Exit 3 means another copy already serves the port. After a crash that is the
+    /// bridge of the last run, gone within 5 seconds; after that it waits longer.
     private func exited(code: Int32) {
         process = nil
+        BridgeToken.bridgeStopped()
         guard !stopping else { return }
         quickExits = Date().timeIntervalSince(startedAt) < 10 ? quickExits + 1 : 0
-        let delay = code == 3 ? 10.0 : min(30.0, pow(2.0, Double(min(quickExits, 5))))
+        let delay = code == 3 ? (quickExits <= 3 ? 2.0 : 10.0) : min(30.0, pow(2.0, Double(min(quickExits, 5))))
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.launch() }
     }
 

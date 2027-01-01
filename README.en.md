@@ -4,7 +4,7 @@
 
 <p align="center">Your AI coding agents, in the Mac notch. See at a glance which task needs you, which is still running, and which is done.</p>
 
-<p align="center">Works with Claude Code · Codex · Antigravity · Cursor · Grok · DeepSeek Harness　|　<a href="README.md">中文</a></p>
+<p align="center">Works with Claude Code · Codex · Antigravity · Grok Build (formerly Cursor) · Grok · DeepSeek Harness　|　<a href="README.md">中文</a></p>
 
 ---
 
@@ -12,19 +12,19 @@
 
 | State | Mark | Meaning |
 | --- | --- | --- |
-| Needs you | Red flame | The agent asked a question, wants a plan approved, or is waiting for permission |
+| Needs you | Red flame | The agent asked a question, wants a plan approved, or is waiting for permission. It stays until you answer, archive the conversation or clear it, for up to 8 days; opening the conversation is not an answer |
 | Running | Blue flame (flickers) | Working right now, background tasks included |
 | Done | Green check | This turn has finished; open it in its own app and it clears itself |
 | On hold | Grey pause | A used-up limit or an error stopped it halfway; it shows when the limit resets if Fire Ring can tell, and goes away once the task runs again. Claude Code, Codex and Antigravity for now (Antigravity’s untitled command line runs are not listed) |
 
 ## What it does
 
-- **Notch alerts**: when a task needs you or finishes, the notch drops down. Point at it to see every task; click one to jump back to that conversation. “Clear all” burns finished tasks away in a shower of sparks. The notch steps aside in full-screen apps.
+- **Notch alerts**: when a task needs you or finishes, the notch drops down. Point at it to see every task; click one to jump back to that conversation (for Antigravity and the Grok desktop app this only opens the app; pick the conversation there). “Clear all” burns finished tasks away in a shower of sparks. The notch steps aside in full-screen apps.
 - **Sounds and notifications**: a sound and a system notification when a task needs you or finishes; a reminder if you have not responded, pause and per-tool switches, and a one-time alert when a Claude Code, Codex, Antigravity or Grok limit or the DeepSeek balance is used up, with the reset time, and another when the limit resets; Codex limits and the DeepSeek balance also warn you when they run low.
 - **Things on your plate**: jot something down in the menu-bar panel, or set a shortcut and write it from any app in a line that drops out of the notch. One thing is “doing now”; the ones you put down get a reminder at the interval you choose, and reminders within 3 minutes of each other may be combined and arrive a little early. Times written in Chinese (“3点”, “半小时后”, “明早”) become a reminder time.
-- **Menu-bar panel**: see every task by Needs you / Running / Done / On hold and click one to jump back to it. Right-click the flame to pause alerts, open Settings or quit.
-- **Limits and balance**: what is left of Codex’s 5-hour and weekly limits; what is left of Grok’s (SuperGrok) current period; what is left of Antigravity’s 5-hour and weekly limits (asked through its own command line tool, `agy`; without it, local usage); local usage for Cursor; your DeepSeek balance, today’s spending and a 24-hour balance curve; when a used-up Claude limit resets (optional). Click “Customize” in the menu-bar panel to choose which to show and in what order.
-- **Connect what you use**: Claude Code, Codex, Antigravity, Cursor, Grok and DeepSeek Harness connect one by one; using just one is fine. A tool you have not connected is never read and never shown.
+- **Menu-bar panel**: see every task by Needs you / Running / Done / On hold and click one to jump back to it. The speaker at the bottom mutes the sounds. Right-click the flame to pause alerts, open Settings or quit.
+- **Limits and balance**: what is left of Codex’s 5-hour and weekly limits; what is left of Grok’s (SuperGrok) current period; what is left of Antigravity’s 5-hour and weekly limits (asked through its own command line tool, `agy`; without it, local usage); local usage for Grok Build; your DeepSeek balance, roughly what you spent today and a 24-hour balance curve; when a used-up Claude limit resets (optional). Click “Customize” in the menu-bar panel to choose which to show and in what order.
+- **Connect what you use**: Claude Code, Codex, Antigravity, Grok Build, Grok and DeepSeek Harness connect one by one; using just one is fine. A tool you have not connected is never read and never shown.
 - **Light and dark**: pick Dark (default), Light or Match system in Settings. The notch itself always stays black.
 - **Open at login**: the menu-bar panel asks you once; change it any time in Settings → General.
 
@@ -59,7 +59,7 @@ The Claude desktop app keeps no live usage data on your Mac, and Fire Ring will 
 Apple silicon only for now.
 
 **How do I uninstall it?**
-Quit Fire Ring from Settings and delete it from Applications. If you connected DeepSeek Harness, Cursor or Grok, click “Disconnect” in Settings first to remove what Fire Ring added to them.
+Quit Fire Ring from Settings and delete it from Applications. If you connected DeepSeek Harness, Grok Build or Grok, click “Disconnect” in Settings first to remove what Fire Ring added to them.
 
 ---
 

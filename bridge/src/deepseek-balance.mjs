@@ -1,8 +1,9 @@
 // DeepSeek account balance, from DeepSeek's documented endpoint
 // (GET https://api.deepseek.com/user/balance) with the user's own API key.
 //
-// The key is pasted by the user in Settings and kept only in the login
-// keychain (written through stdin, never on a command line). It travels only to
+// The key is pasted by the user in Settings and kept only in the login keychain
+// (written through stdin, never on a command line); on Windows the shell keeps it,
+// encrypted for this Windows account. It travels only to
 // api.deepseek.com along the configured route (egress.mjs) and never appears in
 // logs or in anything the bridge returns.
 import { execFile, spawn } from 'node:child_process';
@@ -10,6 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './config.mjs';
 import { EgressError, currentRoute, getThroughEgress } from './egress.mjs';
+import { WINDOWS } from './platform.mjs';
+import { askShell } from './shell.mjs';
 
 const KEYCHAIN_SERVICE = 'Fire Ring DeepSeek API Key';
 const KEYCHAIN_ACCOUNT = 'default';
@@ -24,6 +27,7 @@ let fetchedAt = 0;
 let inflight = null;
 let pausedUntil = 0;
 let lastGood = null;
+let keyNo = 0;   // counts up when the key is replaced or removed: what was asked with the one before no longer counts
 // Past readings of the main balance, { at, total, currency }, kept a week, so
 // the panel can show what was spent today and a 24-hour curve. Local only.
 let history = [];
@@ -62,6 +66,7 @@ function run(command, args, input) {
 }
 
 function readKey() {
+  if (WINDOWS) return askShell('key-read');
   return new Promise((resolve) => {
     execFile('/usr/bin/security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w'],
       { timeout: 30_000 }, (error, stdout) => resolve(error ? null : String(stdout).trim() || null));
@@ -74,6 +79,12 @@ export function validKeyShape(key) {
 
 /** Saves the key in the keychain, as hex through stdin. */
 export async function saveKey(key) {
+  const saved = await storeKey(key);
+  if (saved) keyNo += 1;
+  return saved;
+}
+async function storeKey(key) {
+  if (WINDOWS) return (await askShell('key-save', key.trim())) === true;
   const hex = Buffer.from(key.trim(), 'utf8').toString('hex');
   const code = await run('/usr/bin/security', ['-i'],
     `add-generic-password -U -a "${KEYCHAIN_ACCOUNT}" -s "${KEYCHAIN_SERVICE}" -X ${hex}\n`);
@@ -114,10 +125,12 @@ export function spendingFrom(points, now = Date.now()) {
 }
 
 const NOT_IN_KEYCHAIN = 44;   // 钥匙串里本来就没有，也算删掉了
+const askToDelete = async () => ((await askShell('key-delete')) === true ? 0 : 1);
 /** 返回删掉了没有。没删掉时余额和花费记录都留着，由页面告诉你。 */
-export async function deleteKey(command = run) {
+export async function deleteKey(command = WINDOWS ? askToDelete : run) {
   const code = await command('/usr/bin/security', ['delete-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT]);
   if (code !== 0 && code !== NOT_IN_KEYCHAIN) return false;
+  keyNo += 1;
   lastGood = null;
   history = [];
   reading = { state: 'no_key', balances: [], observedAt: null };
@@ -127,6 +140,7 @@ export async function deleteKey(command = run) {
 
 /** Whether a key is saved; reads only the item's attributes, not the key. */
 export function hasKey() {
+  if (WINDOWS) return askShell('key-exists').then((answer) => answer === true);
   return new Promise((resolve) => {
     execFile('/usr/bin/security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT],
       { timeout: 10_000 }, (error) => resolve(!error));
@@ -157,7 +171,9 @@ async function refresh() {
     return;
   }
   if (Date.now() < pausedUntil) return;
+  const asked = keyNo;
   const key = await readKey();
+  if (asked !== keyNo) return;
   if (!key) {
     reading = { state: 'no_key', balances: [], observedAt: null };
     return;
@@ -168,6 +184,7 @@ async function refresh() {
       Accept: 'application/json',
       'User-Agent': 'FireRing',
     });
+    if (asked !== keyNo) return;
     if (response.status === 401) {
       log('DeepSeek answered 401: the saved API key was not accepted');
       reading = { state: 'bad_key', balances: [], observedAt: null };
@@ -196,6 +213,7 @@ async function refresh() {
       persist();
     }
   } catch (error) {
+    if (asked !== keyNo) return;
     if (error instanceof EgressError) {
       pausedUntil = Date.now() + PAUSE_MS;
       log('network unavailable, paused: ' + error.message);

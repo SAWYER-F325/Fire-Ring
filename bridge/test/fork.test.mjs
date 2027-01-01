@@ -5,12 +5,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { useHome } from './home.mjs';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-ring-fork-'));
-process.env.HOME = home;
+useHome(home);
 process.env.FIRE_RING_DATA_DIR = path.join(home, 'data');
 const project = path.join(home, '.claude', 'projects', 'p');
-const desktop = path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions', 'a', 'b');
+const { claudeDesktopSessionRoots } = await import('../src/platform.mjs');
+const desktop = path.join(claudeDesktopSessionRoots()[0], 'a', 'b');
 for (const dir of [project, desktop]) fs.mkdirSync(dir, { recursive: true });
 const { readClaudeSessions } = await import('../src/providers.mjs');
 const { createTracker } = await import('../src/status.mjs');

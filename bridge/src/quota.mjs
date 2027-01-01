@@ -161,7 +161,7 @@ function recentClaudeFiles(now) {
       if (!name.endsWith('.jsonl')) continue;
       try {
         const stat = fs.statSync(path.join(dir, name));
-        if (now - stat.mtimeMs < LIMIT_MAX_AGE_MS) files.push({ file: path.join(dir, name), mtime: stat.mtimeMs });
+        if (now - stat.mtimeMs < LIMIT_MAX_AGE_MS) files.push({ file: path.join(dir, name), mtime: stat.mtimeMs, size: stat.size });
       } catch {
         /* removed meanwhile */
       }
@@ -175,7 +175,7 @@ let limitCache = { key: '', value: [] };
 /** Limits Claude Code reported as used up and not yet reset: [{ kind, resetsAt (s) }]. */
 export function usedUpClaudeLimits(now = Date.now()) {
   const files = recentClaudeFiles(now);
-  const key = files.map((f) => f.file + ':' + f.mtime).join('|');
+  const key = files.map((f) => f.file + ':' + f.mtime + ':' + f.size).join('|');
   if (key !== limitCache.key) {
     // A refusal only counts while nothing has worked since: one real reply from
     // Claude after it, in any conversation, shows the limit is usable again.

@@ -7,13 +7,11 @@
 // automation of the DSH UI; if the file is missing or unreadable we simply fall
 // back to "unknown".
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { appSupport } from './platform.mjs';
 
-const LEVELDB_DIR = process.env.DSH_BRIDGE_STORE_DIR || path.join(
-  os.homedir(),
-  'Library/Application Support/@deepseek-ai/dsh-desktop/Local Storage/leveldb',
-);
+const LEVELDB_DIR = process.env.DSH_BRIDGE_STORE_DIR
+  || appSupport('@deepseek-ai/dsh-desktop/Local Storage/leveldb');
 
 const KEY = Buffer.from('dsh.sessions.current', 'utf8');
 const VALUE_START = Buffer.from('{"sessionId":"', 'utf8');

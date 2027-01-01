@@ -30,6 +30,7 @@ window.__ModuleLoader__.load({
     };
 
     function IslandRow() {
+      const say = (mac, windows) => (navigator.userAgent.includes('Windows') ? windows : mac);
       const [on, setOn] = React.useState(true);
       const [failed, setFailed] = React.useState(false);
 
@@ -61,11 +62,11 @@ window.__ModuleLoader__.load({
         },
       }, [
         h('div', { key: 'text' }, [
-          h('div', { key: 'title', style: { fontSize: '14px' } }, '刘海提示'),
+          h('div', { key: 'title', style: { fontSize: '14px' } }, say('刘海提示', '顶部卡片')),
           h('div', { key: 'desc', style: { fontSize: '12px', opacity: .6, marginTop: '2px', lineHeight: '18px' } },
             failed
               ? '连接后台失败：Fire Ring 可能没在运行。'
-              : '在屏幕顶部刘海两侧显示「完成 / 在跑」；关掉后不再占用刘海。'),
+              : say('在屏幕顶部刘海两侧显示「完成 / 在跑」；关掉后不再占用刘海。', '任务完成或在等你时，屏幕顶部滑下来一张卡片；关掉后不再弹，鼠标移到顶部也不展开。')),
         ]),
         h('button', {
           key: 'switch',
@@ -119,6 +120,7 @@ window.__ModuleLoader__.load({
 
         // uiSession.sessionStatus is a Map: sessionId -> { running, pendingInteraction, completionUnread }.
         // 这是 DeepSeek Harness 界面上的实时状态，比它写到硬盘的缓存早一两秒。
+        // 0.3 起它是单独的服务，直接从 uiSession 上读会报错；更早的版本只有 uiSession。
         const statusStore = () => {
           try {
             return ctx.get('uiSession.sessionStatus') || ctx.get('uiSession')?.sessionStatus || null;
@@ -145,20 +147,19 @@ window.__ModuleLoader__.load({
           return { running: running.sort(), pending: pending.sort() };
         };
 
-        let subscribedStore = null;
+        // 状态服务可能比插件晚就绪，没订上就下次再试。订上了就不再动：每次取到的都是
+        // 新包的一层，比不出是不是同一个；服务真换了，也还有定时那次来读。
+        let subscribed = false;
         let unsubscribeStore = null;
         const ensureSubscribed = () => {
+          if (subscribed) return;
           const store = statusStore();
-          if (store === subscribedStore) return;
-          try { unsubscribeStore?.(); } catch {}
-          unsubscribeStore = null;
-          subscribedStore = store;
-          if (store && typeof store.subscribe === 'function') {
-            try {
-              const off = store.subscribe(() => { report(); });
-              if (typeof off === 'function') unsubscribeStore = off;
-            } catch {}
-          }
+          if (!store || typeof store.subscribe !== 'function') return;
+          try {
+            const off = store.subscribe(() => { report(); });
+            subscribed = true;
+            if (typeof off === 'function') unsubscribeStore = off;
+          } catch {}
         };
 
         // 一有变化就告诉 Fire Ring；没变化时每 5 秒说一声「插件还在」。
@@ -206,7 +207,6 @@ window.__ModuleLoader__.load({
           clearInterval(fast);
           try { unsubscribeStore?.(); } catch {}
           unsubscribeStore = null;
-          subscribedStore = null;
           if (typeof window !== 'undefined') window.removeEventListener('focus', onWake);
           if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onWake);
         });

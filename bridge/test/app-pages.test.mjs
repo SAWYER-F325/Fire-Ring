@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-const appDir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'app');
+const appDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'app');
 
 test('build.sh copies every page in app/', () => {
   const build = fs.readFileSync(path.join(appDir, 'build.sh'), 'utf8');
@@ -75,6 +76,7 @@ test('panel: 记一件事 is always there, names are never cut off, a row means 
   const finish = html.match(/function finishRename\(save\) \{[\s\S]*?\n  \}/);
   assert.ok(finish, '找不到 finishRename');
   assert.match(finish[0], /removeAttribute\('data-rename'\)/, '保存或取消一次就要摘掉 data-rename：列表动画时编辑框还留着，之后失焦会把取消的文字又存进去');
+  assert.match(finish[0], /if \(ok \|\| renaming \|\| burning\) return;\s*renaming = id; renameDraft = text;/, '没改上时要把新名字放回编辑框，不能丢掉');
   assert.match(finish[0], /field\?\.closest\('\[data-task\]'\)/, '保存改名要用编辑框所在那一行的任务，不能用全局记的 renaming：动画中连点两件时会把 A 的字存到 B 上');
 });
 
@@ -128,6 +130,8 @@ test('notch: a reminder pushed aside by an AI card comes back, unless it was dea
   for (const name of ['checkArrivals', 'showDemo', 'openTarget', 'updateVisibility']) {
     assert.match(cut(name), /holdTasks\(taskPeekIds\)/, name + ' 收掉提醒卡片之前要先 holdTasks(taskPeekIds)');
   }
+  assert.match(html, /setInterval\(\(\) => \{ if \(shownNow && !paused\) render\(\); \}, CLOCK_MS\)/,
+    '定时那次 render() 在刘海收起时也要跑：补弹提醒靠它');
 });
 
 test('panel: time left until a reset is written in days past a day', () => {
@@ -153,4 +157,82 @@ test('notch: only tasks actually visible in the list count as seen', () => {
   `)(scrollTop);
   assert.equal(left(0), '3456789');
   assert.equal(left(160), '0123789', '滚出上沿的也没看到，要留着补弹');
+});
+
+// 静音键在三处：面板底部、Mac 和 Windows 的右键菜单。自己读音量去放声音的代码也得先看静音。
+test('mute: one switch in the panel and both menus, and nothing that reads the volume itself forgets it', () => {
+  const root = path.join(appDir, '..');
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+  assert.match(read('app/panel.html'), /id="mute"[^>]*aria-label="静音"/, '面板底部要有静音键');
+  assert.match(read('app/main.swift'), /menuItem\("静音", #selector\(toggleMute\)\)/, 'Mac 右键菜单要有「静音」');
+  const windows = path.join(root, 'windows');   // 开源版里没有
+  if (fs.existsSync(windows)) assert.match(read('windows/src/tray.mjs'), /label: '静音', type: 'checkbox'/, 'Windows 右键菜单要有「静音」');
+  const files = ['app/main.swift', 'app/Alerts.swift', 'app/Preferences.swift', 'bridge/src/alerts.mjs',
+    ...(fs.existsSync(windows) ? fs.readdirSync(path.join(windows, 'src')).filter((name) => name.endsWith('.mjs')).map((name) => 'windows/src/' + name) : [])];
+  for (const file of files) {
+    for (const line of read(file).split('\n')) {
+      if (/alerts\??\.volume|alerts\?\["volume"\]/.test(line)) assert.match(line, /muted/, file + ' 用到了设置里的音量却没看静音：写成「静音 ? 0 : 音量」。\n' + line.trim());
+    }
+  }
+});
+
+// 后台没有新变化时只回一句「没变」，不带内容。把它当成完整状态来读，数字和列表就会一下清空。
+test('everything that follows /state?rev= knows the answer may only say nothing changed', () => {
+  const root = path.join(appDir, '..');
+  const files = ['app', 'windows/src', 'integrations/deepseek-harness'].filter((dir) => fs.existsSync(path.join(root, dir)))
+    .flatMap((dir) => fs.readdirSync(path.join(root, dir)).filter((name) => /\.(html|swift|m?js)$/.test(name)).map((name) => dir + '/' + name));
+  const following = files.filter((file) => fs.readFileSync(path.join(root, file), 'utf8').includes('/state?rev='));
+  assert.ok(following.includes('app/index.html') && following.includes('app/panel.html'));
+  for (const file of following) {
+    assert.match(fs.readFileSync(path.join(root, file), 'utf8'), /if \((data && data|state)\.unchanged\)/, file + ' 读了 /state?rev= 却没先看 unchanged：收到它就接着等，别往下读 sessions');
+  }
+  // 断线提示只有拿到完整状态才会收起，所以断过一次就要从头取。
+  assert.match(fs.readFileSync(path.join(appDir, 'panel.html'), 'utf8'), /revision = -1;[^\n]*\n\s*document\.body\.classList\.add\('offline'\)/, '显示「正在连接…」时要把 revision 设回 -1');
+});
+
+// 两个系统的外壳叫的是同一套页面。Mac 开关窗口时告诉页面的事，Windows 也要说，不然那边会停着不刷新或关了还在跑。
+test('the Windows shell tells the pages everything the macOS one does', { skip: !fs.existsSync(path.join(appDir, '..', 'windows')) }, () => {
+  const src = path.join(appDir, '..', 'windows', 'src');
+  const all = (dir, kind) => fs.readdirSync(dir).filter((name) => name.endsWith(kind)).map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).join('\n');
+  const windows = all(src, '.mjs');
+  const ONLY_MAC = ['__setGeometry'];   // 刘海的形状；Windows 上没有刘海
+  const calls = new Set([...all(appDir, '.swift').matchAll(/window\.(__[a-z]\w*)/g)].map(([, name]) => name));
+  assert.ok(calls.has('__prepareOpen') && calls.has('__onHide'));
+  const missing = [...calls].filter((name) => !ONLY_MAC.includes(name) && !windows.includes("'" + name + "'"));
+  assert.deepEqual(missing, [], 'Mac 外壳会叫、Windows 外壳没叫：在 windows/src 里对应的时机补上');
+});
+
+// 网页会被换掉（息屏久了、崩了）。新的那个只拿第一份数据当起点的话，这期间完成的就不弹了。
+test('notch: a page that takes over shows what came in between, and nothing twice', () => {
+  const html = fs.readFileSync(path.join(appDir, 'index.html'), 'utf8');
+  const start = html.slice(html.indexOf('  const SEEN ='), html.indexOf('  let taskPeekIds = null;'));
+  const cut = (name) => html.match(new RegExp('  function ' + name + '\\([\\s\\S]*?\\n  \\}\\n'))[0];
+  const open = (seen) => new Function('window', `
+    ${start}
+    let sessions = [], peekIds = null, taskPeekIds = null, showList = false, lastSignature = null;
+    const autoPeek = true, peekWait = true, peekMs = 6000, onlyWaiting = () => false, burn = () => {}, holdTasks = () => {}, armPeek = () => {};
+    const sent = [], send = (m) => sent.push(m);
+    ${cut('checkArrivals')} ${cut('tellSeen')}
+    return (list) => { sessions = list; peekIds = null; showList = false; checkArrivals(); tellSeen(); return { shown: [...(peekIds || [])], seen: sent.at(-1).seen }; };
+  `)({ __SEEN__: seen && JSON.parse(JSON.stringify(seen)) });
+  const waiting = { id: 'w', status: 'waiting' };
+  const done = (id, finishedAt) => ({ id, status: 'finished', finishedAt });
+  const before = open(null)([waiting, done('old', 100)]);
+  assert.deepEqual(before.shown, [], '刚打开时，早就有的不弹');
+  assert.deepEqual(open(before.seen)([waiting, done('old', 100), done('new', 200), { id: 'w2', status: 'waiting' }]).shown, ['new', 'w2']);
+  // 外壳那头：看到哪儿了记下来，换新网页时带进去。
+  const root = path.join(appDir, '..');
+  const shells = ['app/main.swift', 'windows/src/island.mjs'].filter((file) => fs.existsSync(path.join(root, file)));
+  for (const file of shells) for (const value of ['__SEEN__', '__FULLSCREEN__']) {
+    assert.ok(fs.readFileSync(path.join(root, file), 'utf8').includes(value), file + ' 打开刘海页时要带上 ' + value);
+  }
+  if (shells.length > 1) assert.match(fs.readFileSync(path.join(root, 'windows/src/main.mjs'), 'utf8'), /\bseen: \(m\) => setSeen/);
+});
+
+// 「没连接的不读取」是写在介绍里的承诺：后台读哪个工具的记录，都要先看它有没有连接。
+test('后台只读已经连接的工具', () => {
+  const http = fs.readFileSync(path.join(appDir, '..', 'bridge', 'src', 'http.mjs'), 'utf8');
+  const readers = http.split('\n').filter((line) => /\b(read\w*Sessions|primeCodexTitles)\(/.test(line));
+  assert.ok(readers.length >= 7, '找不到读取各工具的那几行');
+  for (const line of readers) assert.match(line, /providers\.\w+\b.*(read\w*Sessions|primeCodexTitles)\(/, '先看 providers 里有没有连接再读：' + line.trim());
 });

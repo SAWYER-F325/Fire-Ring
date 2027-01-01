@@ -28,6 +28,11 @@ test('a question sent with request_user_input_async waits on you after the turn 
   assert.equal(s.running, false);
 });
 
+test('while it says a last word after asking, it already waits; that word is not a finished task', () => {
+  const s = rollout([event('task_started'), userSays('ask me'), call('request_user_input_async'), output('{"accepted":true}')]);
+  assert.deepEqual([s.waiting, s.running, s.quietEnd], [true, false, false]);
+});
+
 test('your next message answers it', () => {
   const s = rollout([event('task_started'), userSays('ask me'), call('request_user_input_async'), output('{"accepted":true}'), event('task_complete'),
     event('task_started'), userSays('确认采用')]);

@@ -34,7 +34,7 @@ test('教程里写的默认值和实际一样：改了默认值，这页也要�
 test('哪些工具有「待续」，代码和每一处说明写的都一样', () => {
   const src = (f) => read('bridge/src/' + f);
   const able = [['Claude Code', 'providers.mjs', /isApiErrorMessage[\s\S]{0,600}s\.stop = \{/], ['Codex', 'providers.mjs', /isUsageLimit\(error\) \? 'limit'/],
-    ['Antigravity', 'provider-antigravity.mjs', /stop = \{ at, reason/], ['Cursor', 'provider-cursor.mjs', /\bstop = \{|\bstop: \{/], ['Grok', 'provider-grok.mjs', /\bstop = \{|\bstop: \{/]];
+    ['Antigravity', 'provider-antigravity.mjs', /stop = \{ at, reason/], ['Grok Build', 'provider-cursor.mjs', /\bstop = \{|\bstop: \{/], ['Grok', 'provider-grok.mjs', /\bstop = \{|\bstop: \{/]];
   const root = new URL('../../', import.meta.url);
   const rows = [guide.match(/会放进「待续」（(.*?)）/)[1]];
   // 开源版里 README 在最外层，本机在 open-source/
@@ -43,5 +43,6 @@ test('哪些工具有「待续」，代码和每一处说明写的都一样', ()
   }
   assert.ok(rows.length >= 3);
   assert.ok(guide.includes('默认先问你；勾了「以后不再问」就直接填'));
-  for (const [name, file, mark] of able) for (const row of rows) assert.equal(row.includes(name), mark.test(src(file)), name + '：' + row);
+  const names = (row, name) => (name === 'Grok' ? row.replaceAll('Grok Build', '') : row).includes(name);
+  for (const [name, file, mark] of able) for (const row of rows) assert.equal(names(row, name), mark.test(src(file)), name + '：' + row);
 });

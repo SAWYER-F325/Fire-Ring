@@ -50,9 +50,7 @@ export function createTracker({
     for (const [id, stopAt] of stoppedAt) {
       if (at - stopAt > COUNT_LAG_MS * 4 && !byId.has(id)) stoppedAt.delete(id);
     }
-    for (const id of turns.keys()) {
-      if (!byId.has(id) && !running.has(id) && !finishedAt.has(id)) turns.delete(id);
-    }
+    // 轮数要留着：很久没动的 DeepSeek 对话再回来、一两秒就答完的那轮，靠它看出来。
     lastPruneAt = at;
     return removed;
   }
@@ -116,6 +114,10 @@ export function createTracker({
     dismiss(id) {
       if (finishedAt.delete(id)) changed();
     },
+    /** 没列出来的对话先记下轮数：哪天你回去快问快答一句，才看得出又完成了一轮。记过的不改，免得把刚完成的那轮盖掉。 */
+    baseline(id, completedTurns) {
+      if (Number.isFinite(completedTurns) && !turns.has(id)) turns.set(id, completedTurns);
+    },
     finishedIds: () => new Set(finishedAt.keys()),
     runningIds: () => new Set(running.keys()),
     finishedAt: (id) => finishedAt.get(id) ?? null,
@@ -140,6 +142,10 @@ export function openedSince(session, finishedAt, { now = Date.now(), lookingAt =
 }
 
 const STOP_KEEP_MS = 12 * 60 * 60_000;
+
+// Other tasks leave the list after a day; one still waiting for the person's
+// answer stays this long, or until they answer, archive or clear it.
+export const WAIT_KEEP_MS = 8 * 24 * 60 * 60_000;
 
 /**
  * Whether a turn an error cut short still shows as 待续: until it runs again,

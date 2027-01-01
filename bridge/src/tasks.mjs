@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, TASK_INTERVALS, readConfig } from './config.mjs';
+import { replaceFile } from './platform.mjs';
 
 export const TASKS_FILE = path.join(DATA_DIR, 'tasks.json');
 
@@ -228,7 +229,7 @@ export function createTasks({
     const temp = file + '.' + randomUUID() + '.tmp';
     try {
       fs.writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-      fs.renameSync(temp, file);
+      replaceFile(temp, file);
     } catch (error) {
       try { fs.rmSync(temp, { force: true }); } catch { /* keep the original write error */ }
       throw error;

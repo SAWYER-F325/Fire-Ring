@@ -5,9 +5,11 @@
 import { DATA_DIR, VERSION } from './config.mjs';
 import { currentRoute } from './egress.mjs';
 import { STATE_PORT, startStateServer } from './http.mjs';
+import { tellServing } from './shell.mjs';
 
 const server = startStateServer();
 server.on('listening', () => {
+  tellServing();
   console.log(`[start] Fire Ring ${VERSION} on 127.0.0.1:${STATE_PORT}; data in ${DATA_DIR}; network: ${currentRoute().label}`);
 });
 server.on('error', (error) => {

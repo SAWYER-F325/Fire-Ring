@@ -7,8 +7,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { follow, forgetOthers } from './log-follow.mjs';
 import { antigravityUsage } from './antigravity-usage.mjs';
+import { folderOfLink } from './platform.mjs';
 import { windowOf } from './window.mjs';
-import { stopShows } from './status.mjs';
+import { WAIT_KEEP_MS, stopShows } from './status.mjs';
 
 let DatabaseSync = null;
 try {
@@ -20,7 +21,8 @@ try {
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const STALE_MS = 20 * 60 * 1000;
 const MAX_ROWS = 32;
-// A task its usage limit stopped stays listed until after the reset, a week at most.
+// A task its usage limit stopped stays listed until after the reset, a week at
+// most; one with an unanswered question, 8 days.
 const HELD_AGE_MS = 8.5 * 24 * 60 * 60 * 1000;
 const HELD_ROWS = 200;
 const TAIL_BYTES = 48 * 1024;
@@ -43,7 +45,7 @@ function parseWorkspace(raw) {
   if (!first) return '';
   if (first.startsWith('file://')) {
     try {
-      return decodeURIComponent(new URL(first).pathname);
+      return folderOfLink(first);
     } catch {
       return first.replace(/^file:\/\//, '');
     }
@@ -229,9 +231,9 @@ export function readAntigravitySessions(now = Date.now()) {
     const active = !killed && (row.status === 'CASCADE_RUN_STATUS_RUNNING' || Boolean(row.not_fully_idle));
     const home = homeOf(id);
     const stop = active || killed ? null : readStop(home, id, updatedAt);
-    if (held && !(stop?.reason === 'limit' && stopShows({ stop }, undefined, now))) continue;
+    const waiting = !killed && now - updatedAt <= WAIT_KEEP_MS && readWaitingFromTranscript(home, id);
+    if (held && !waiting && !(stop?.reason === 'limit' && stopShows({ stop }, undefined, now))) continue;
     const stale = active && now - updatedAt >= STALE_MS;
-    const waiting = !killed && readWaitingFromTranscript(home, id);
     const running = active && !stale && !waiting;
 
     out.push({

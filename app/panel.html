@@ -327,6 +327,16 @@
   }
   .footBtn svg { opacity: .7; }
   .footBtn:hover { background: rgba(var(--tint),.14); transition-duration: 240ms; }
+  /* 静音：声波收回去，画上一个叉 */
+  .muteBtn { width: 26px; padding: 0; justify-content: center; }
+  .muteBtn path { transition: opacity 200ms var(--liquid), transform 320ms var(--spring); transform-box: fill-box; }
+  .muteBtn .wave { transform-origin: left center; }
+  .muteBtn .cross { opacity: 0; transform: scale(.4); transform-origin: center; }
+  .muteBtn[aria-pressed="true"], .muteBtn[aria-pressed="true"]:hover { color: var(--on-accent); background: var(--accent); }
+  .muteBtn[aria-pressed="true"] svg { opacity: 1; }
+  .muteBtn[aria-pressed="true"] .wave { opacity: 0; transform: scale(.4); }
+  .muteBtn[aria-pressed="true"] .cross { opacity: 1; transform: none; }
+  body.offline .muteBtn { opacity: .4; pointer-events: none; }
   .updateBadge { color: #1b1206; font-weight: 600; background: var(--fire-fill); box-shadow: 0 0 12px var(--fire-glow); }
   .updateBadge:hover { filter: brightness(1.08); }
   .updateBadge[hidden] { display: none; }
@@ -516,7 +526,7 @@
   </section>
   <section class="rise">
     <div class="setting">
-      <span id="islandLabel">刘海提示</span>
+      <span id="islandLabel"></span>
       <button class="switch" id="island" role="switch" aria-checked="true" aria-labelledby="islandLabel"></button>
     </div>
     <div class="setting">
@@ -536,6 +546,7 @@
 </div>
   <section class="rise foot" id="foot">
     <button class="footBtn" id="openPrefs" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>设置</button>
+    <button class="footBtn muteBtn" id="mute" type="button" aria-label="静音" aria-pressed="false" title="静音"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z"/><path class="wave" d="M15.5 8.5a5 5 0 0 1 0 7"/><path class="wave" d="M19 5a10 10 0 0 1 0 14"/><path class="cross" d="M22 9l-6 6M16 9l6 6"/></svg></button>
     <button class="updateBadge" id="updateBadge" type="button" hidden></button>
     <span class="ver" id="ver"></span>
   </section>
@@ -559,7 +570,7 @@
   const PAUSE = 'M8.5 6v12M15.5 6v12';
   const SOURCES = [
     ['claude', 'Claude'], ['codex', 'Codex'], ['dsh', 'DeepSeek'],
-    ['antigravity', 'Antigravity'], ['cursor', 'Cursor'], ['grok', 'Grok'],
+    ['antigravity', 'Antigravity'], ['cursor', 'Grok Build'], ['grok', 'Grok'],
   ];
   const $ = (id) => document.getElementById(id);
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -567,6 +578,8 @@
   const solid = 'fill="currentColor"';
   const line = (w) => 'fill="none" stroke="currentColor" stroke-width="' + w + '" stroke-linecap="round" stroke-linejoin="round"';
 
+  const ISLAND_LABEL = window.__WINDOWS__ === true ? '顶部卡片' : '刘海提示';
+  $('islandLabel').textContent = ISLAND_LABEL;
   $('lWaiting').innerHTML = svg(FLAME, 12, solid) + '等你';
   $('lRunning').innerHTML = svg(FLAME, 12, line(2.4)) + '在跑';
   $('lStopped').innerHTML = svg(PAUSE, 12, line(3)) + '待续';
@@ -580,6 +593,7 @@
   let listenGen = 0;
   let renderTimer = null;
   let quotaTimer = null;
+  let quotaSoon = null;
   let needsAutoTab = false;
   let writes = 0;
   let tab = 'waiting';
@@ -587,14 +601,15 @@
   let lastQuota = null;
   let quota = [];
 
-  const api = (path, options = {}) => fetch(ENDPOINT + path, {
+  // Mac 外壳给的是空令牌：自己的后台没在跑，端口上可能是别的程序，什么都不发。
+  const api = (path, options = {}) => (window.__BRIDGE_TOKEN__ === '' ? Promise.reject(new Error('后台没在运行')) : fetch(ENDPOINT + path, {
     cache: 'no-store', ...options, headers: { 'X-Bridge-Token': window.__BRIDGE_TOKEN__ || '' },
-  });
+  }));
   const send = (p) => { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.panel) window.webkit.messageHandlers.panel.postMessage(p); };
   const isOn = (el) => el.getAttribute('aria-checked') === 'true';
   const setOn = (el, on) => el.setAttribute('aria-checked', String(on));
   const label = (s) => s.title || s.project || s.id.slice(0, 8);
-  const projectName = (s) => (s.project || '').split('/').filter(Boolean).pop() || '';
+  const projectName = (s) => (s.project || '').split(/[\\/]/).filter(Boolean).pop() || '';
   // 过去多久：满一小时按小时，满一天按天（刘海和设置里同样写法）
   const ago = (t) => {
     const m = Math.floor((Date.now() - t) / 60000);
@@ -626,7 +641,7 @@
     if (s.status === 'stopped') return stopText(s);
     if (s.status === 'running' && s.backgroundOnly) return '后台运行';
     if (s.status === 'finished') return s.finishedAt ? ago(s.finishedAt) : '';
-    if (s.status === 'waiting') return s.updatedAt ? waited(s.updatedAt) : '';
+    if (s.status === 'waiting') return s.askedAt || s.updatedAt ? waited(s.askedAt || s.updatedAt) : '';
     return '';
   }
 
@@ -860,7 +875,7 @@
   // shows the account balance instead.
   const QUOTA_SOURCES = [
     ['claude', 'Claude'], ['codex', 'Codex'], ['dsh', 'DeepSeek'],
-    ['antigravity', 'Antigravity'], ['cursor', 'Cursor'], ['grok', 'Grok'],
+    ['antigravity', 'Antigravity'], ['cursor', 'Grok Build'], ['grok', 'Grok'],
   ];
   const PLAN_LABEL = {
     free: 'Free', pro: 'Pro', pro_plus: 'Pro+', ultra: 'Ultra',
@@ -968,7 +983,7 @@
   const SOURCE_OF = {
     codex: '来自 Codex 最近一次回复',
     antigravity: '来自 Antigravity 本机记录',
-    cursor: '来自 Cursor 本机记录',
+    cursor: '来自 Grok Build 本机记录',
     grok: '来自 Grok 桌面版与命令行本机记录',
   };
   const STALE_NOTE = { egress_down: '网络连不上，暂时沿用', offline: '已断网，暂时沿用', rate_limited: '查询过于频繁，暂时沿用', error: '这次没查到，暂时沿用' };
@@ -1354,6 +1369,7 @@
   let taskView = null;          // 后台给的 { on, doneToday, quiet, alert, tasks }
   let openTask = null;          // 展开了更多选项的那一件（只经 showDrawer 改）
   let renaming = null;
+  let renameDraft = null;       // 没改上的新名字：留在编辑框里，再按一次回车
   let taskEvery = 30;           // 设置里的默认间隔（分钟，0 表示不催）
   let picking = null;           // 正在自己选提醒时间：{ id, day: 0 今天 | 1 明天, time: 'HH:MM' }
   let confirmRemove = null;     // 点过一次「删除」的那一件
@@ -1493,12 +1509,12 @@
   }
 
   function taskHtml(t) {
-    const [meta, stale, flash] = taskMeta(t);
+    const [meta, stale, flash] = renaming === t.id && renameDraft !== null ? ['没改上，再按一次回车', false, true] : taskMeta(t);
     const right = t.focus ? '<span class="nowTag">正在做</span>'
       : t.every === 0 ? '<span class="every">不催</span>'
       : t.every ? '<span class="every">每 ' + everyText(t.every) + '</span>' : '';
     const title = renaming === t.id
-      ? '<textarea class="renameInput" data-rename rows="1" maxlength="200" spellcheck="false" aria-label="改名">' + esc(t.text) + '</textarea>'
+      ? '<textarea class="renameInput" data-rename rows="1" maxlength="200" spellcheck="false" aria-label="改名">' + esc(renameDraft ?? t.text) + '</textarea>'
       : '<div class="taskTitle">' + esc(t.text) + '</div>';
     return '<div class="task' + (t.focus ? ' now' : '') + (openTask === t.id ? ' open' : '') + '" data-task="' + esc(t.id) + '">' +
       '<div class="taskBody burnable" data-task-act="row">' +
@@ -1620,10 +1636,19 @@
   function finishRename(save) {
     const field = $('tasks').querySelector('[data-rename]');
     const id = field?.closest('[data-task]')?.dataset.task;
+    const text = field?.value.trim();
     field?.removeAttribute('data-rename');
-    renaming = null;
+    renaming = renameDraft = null;
     lastTasks = null;
-    if (save && id && field.value.trim()) taskPost('/tasks/update', { id, text: field.value.trim() });
+    // 没改上（后台刚好没响应）就把字放回编辑框；那时你可能已经在别处打字，所以不抢光标。
+    if (save && id && text) taskPost('/tasks/update', { id, text }).then((ok) => {
+      if (ok || renaming || burning) return;
+      renaming = id; renameDraft = text; lastTasks = null;
+      renderTasks();
+      const again = $('tasks').querySelector('[data-rename]');
+      if (again) grow(again);
+      syncHeight(true);
+    });
     renderTasks();
     syncHeight(true);
   }
@@ -1709,7 +1734,7 @@
     if (act === 'more') { showDrawer(openTask === id ? null : id); renderTasks(); syncHeight(true); return; }
     if (act === 'rename') {
       if (burning) return;   // 刚点了做完了、列表还在动，等它停下再改
-      closeDrawer(); renaming = id; renderTasks();
+      closeDrawer(); renaming = id; renameDraft = null; renderTasks();
       const field = $('tasks').querySelector('[data-rename]');
       if (field) { grow(field); field.focus(); field.setSelectionRange(field.value.length, field.value.length); }
       syncHeight(true);
@@ -1749,9 +1774,9 @@
     pending?.abort();
   };
 
-  function applyState(data, seen) {
+  function applyState(data, seen, { burn = true } = {}) {
     document.body.classList.remove('offline');
-    $('islandLabel').textContent = '刘海提示';
+    $('islandLabel').textContent = ISLAND_LABEL;
     const was = new Map(sessions.map((s) => [s.id, s.status]));
     sessions = Array.isArray(data.sessions) ? data.sessions : [];
     if (data.providers) providers = data.providers;
@@ -1763,7 +1788,7 @@
     // Completions cleared elsewhere burn away here too rather than vanish.
     const gone = clearableRows().filter((row) => was.get(row.dataset.id) === row.dataset.status
       && (sessions.find((s) => s.id === row.dataset.id)?.status ?? 'idle') === 'idle');
-    if (gone.length) burnAway(gone, 80).then(render);
+    if (burn && gone.length) burnAway(gone, 80).then(render);
     if (needsAutoTab) {
       needsAutoTab = false;
       tab = mostUrgent();
@@ -1773,6 +1798,7 @@
     if (seen === writes) { // otherwise a click landed mid-read and this answer predates it
       setOn($('island'), data.islandEnabled !== false);
       setOn($('peek'), data.autoPeek !== false);
+      setMuted(data.muted === true);
       peekWaitOn = data.peekWait !== false;
       $('seg').classList.toggle('off', data.autoPeek === false && !peekWaitOn);
       setSeconds(data.peekSeconds || 6);
@@ -1797,17 +1823,18 @@
     }
   }
 
-  window.__setPanelVisible = (visible) => {
-    const next = Boolean(visible);
+  // 面板关着时不跟状态也不跑动画；from 是手上这份状态的编号，没有就从头取。
+  function setVisible(next, from = -1) {
     if (next === panelVisible) return;
     panelVisible = next;
     document.body.classList.toggle('paused', !panelVisible);
     if (panelVisible) {
-      revision = -1;
+      revision = from;
       listenGen += 1;
       listen(listenGen);
       if (!renderTimer) renderTimer = setInterval(() => { if (panelVisible) render(); }, 30000);
       if (!quotaTimer) quotaTimer = setInterval(() => { if (panelVisible) loadQuota(); }, 60000);
+      quotaSoon = setTimeout(loadQuota, 4000);   // 有几家的额度是先给旧数、随后去取，取回来就换上
     } else {
       listenGen += 1;
       resyncing = true;
@@ -1815,10 +1842,13 @@
       pending = null;
       if (renderTimer) { clearInterval(renderTimer); renderTimer = null; }
       if (quotaTimer) { clearInterval(quotaTimer); quotaTimer = null; }
+      clearTimeout(quotaSoon);
     }
-  };
+  }
+  window.__setPanelVisible = (visible) => setVisible(Boolean(visible));
 
-  window.__prepareOpen = (max) => {
+  // App 打开面板前先取一份最新的状态和额度一起带来，一出来就是对的页签和高度；没取到就先用旧的，随后补上。
+  window.__prepareOpen = (max, state = null, limits = null) => {
     if (max > 0) maxHeight = max;
     $('scroll').scrollTop = 0;
     $('items').scrollTop = 0;
@@ -1827,10 +1857,14 @@
     lastPicker = null;
     needsAutoTab = true;
     showDrawer(null);
+    if (limits && Array.isArray(limits.quota)) quota = limits.quota;
+    else loadQuota();
+    const fresh = Boolean(state && Array.isArray(state.sessions));
+    if (fresh) applyState(state, writes, { burn: false });   // 关着时清掉的，不再当着你的面烧一遍
     renderTasks();
-    if (!panelVisible) window.__setPanelVisible(true);
+    if (!panelVisible) setVisible(true, fresh ? state.rev : -1);
     else window.__resync();
-    loadQuota();
+    renderQuota();
     tab = mostUrgent();
     moveThumb();
     renderItems();
@@ -1844,18 +1878,34 @@
   };
 
   // The version in the corner, and a badge once a newer one is out.
-  const UPDATE_TEXT = { available: '有新版本 v', downloading: '正在下载 v', ready: '重启以更新到 v' };
+  const UPDATE_TEXT = { available: '有新版本 v', downloading: '正在下载 v', ready: '重启以更新到 v', blocked: '检查不了更新' };
   function showVersion(version, update) {
     $('ver').textContent = version ? 'v' + version : '';
     const badge = $('updateBadge');
     const show = Boolean(update && UPDATE_TEXT[update.phase]);
     if (show) badge.textContent = UPDATE_TEXT[update.phase] + update.version;
+    badge.dataset.to = update?.phase === 'blocked' ? 'network' : 'update';
     if (badge.hidden === show) {
       badge.hidden = !show;
       syncHeight(true);
     }
   }
   $('openPrefs').addEventListener('click', () => send({ kind: 'openPreferences' }));
+
+  // 静音只关声音，刘海和通知照常；音量还记着，再点一下就回来。
+  function setMuted(on) {
+    $('mute').setAttribute('aria-pressed', String(on));
+    $('mute').title = on ? '已静音，点一下恢复' : '静音';
+  }
+  $('mute').addEventListener('click', async () => {
+    const next = $('mute').getAttribute('aria-pressed') !== 'true';
+    writes += 1;
+    setMuted(next);
+    try {
+      const response = await api('/alerts/prefs', { method: 'POST', body: JSON.stringify({ muted: next }) });
+      if (!response.ok) throw new Error(String(response.status));
+    } catch { setMuted(!next); }
+  });
 
   // Launch at login: asked here (after first setup) until it is on, the user
   // says no for this run, or says never.
@@ -1868,7 +1918,7 @@
     $('loginAsk').hidden = true;
     syncHeight(true);
   });
-  $('updateBadge').addEventListener('click', () => send({ kind: 'openPreferences', section: 'update' }));
+  $('updateBadge').addEventListener('click', () => send({ kind: 'openPreferences', section: $('updateBadge').dataset.to }));
 
   async function listen(gen) {
     while (gen === listenGen && panelVisible) {
@@ -1889,6 +1939,7 @@
       } catch (error) {
         if (gen !== listenGen || !panelVisible) break;
         if (!resyncing && error.name !== 'AbortError') {
+          revision = -1;   // 连上后要一份完整的：只回「没变」的话，这句提示就一直挂着
           document.body.classList.add('offline');
           $('islandLabel').textContent = '正在连接…';
         }

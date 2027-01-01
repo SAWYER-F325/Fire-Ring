@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { useHome } from './home.mjs';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-ring-usedup-'));
-process.env.HOME = home;
+useHome(home);
 process.env.FIRE_RING_DATA_DIR = path.join(home, 'data');
 process.env.FIRE_RING_ANTIGRAVITY_HOME = path.join(home, '.gemini', 'antigravity');
 const cliLog = path.join(home, '.gemini', 'antigravity-cli', 'log');

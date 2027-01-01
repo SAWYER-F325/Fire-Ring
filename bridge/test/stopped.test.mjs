@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { useHome } from './home.mjs';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-ring-stopped-'));
-process.env.HOME = home;
+useHome(home);
 process.env.CODEX_HOME = path.join(home, '.codex');
 process.env.FIRE_RING_DATA_DIR = path.join(home, 'data');
 const day = path.join(home, '.codex', 'sessions', '2026', '12', '15');

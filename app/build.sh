@@ -10,7 +10,7 @@
 #                                            （不在开源仓库里，没有就停止打包）。
 #                                            普通构建不带锁，每位用户在「设置 → 网络」里自己选线路。
 #
-# Needs: Xcode or the Command Line Tools (swiftc), and Node 22.5 or later for
+# Needs: Xcode or the Command Line Tools (swiftc), and Node 22.13 or later for
 # the target chip (taken from NODE_BIN, else the `node` on PATH).
 set -euo pipefail
 
@@ -38,12 +38,12 @@ fi
 
 # Node for the target chip.
 NODE=${NODE_BIN:-$(command -v node || true)}
-[ -n "$NODE" ] && [ -x "$NODE" ] || fail "找不到 Node。请安装 Node 22.5 以上，或用 NODE_BIN 指定"
+[ -n "$NODE" ] && [ -x "$NODE" ] || fail "找不到 Node。请安装 Node 22.13 以上，或用 NODE_BIN 指定"
 NODE=$(cd "$(dirname "$NODE")" && pwd -P)/$(basename "$NODE")
 NODE_VERSION=$("$NODE" -p 'process.versions.node' 2>/dev/null || true)
 if [ -n "$NODE_VERSION" ]; then
-  "$NODE" -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=5)?0:1)' \
-    || fail "Node 版本太旧（$NODE_VERSION），需要 22.5 以上"
+  "$NODE" -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=13)?0:1)' \
+    || fail "Node 版本太旧（$NODE_VERSION），需要 22.13 以上"
 fi
 file "$NODE" | grep -q "$ARCH" || fail "$NODE 不是 $ARCH 版本的 Node"
 

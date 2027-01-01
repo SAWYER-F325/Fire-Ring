@@ -63,7 +63,7 @@
   <div class="hint" id="hint">
     <span class="chip when" id="when" hidden></span>
     <span class="chip">回车记下</span>
-    <span class="chip">⇥ 记下并开始做</span>
+    <span class="chip" id="start">⇥ 记下并开始做</span>
     <span class="gap"></span>
     <span id="note">esc 不记</span>
   </div>
@@ -72,11 +72,13 @@
   const ENDPOINT = 'http://127.0.0.1:47821';
   const $ = (id) => document.getElementById(id);
   const g = window.__NOTCH__ || {};
+  if (window.__WINDOWS__ === true) $('start').textContent = 'Tab 记下并开始做';
   document.documentElement.style.setProperty('--bar', Math.round(g.barHeight || 32) + 'px');
 
-  const api = (path, options = {}) => fetch(ENDPOINT + path, {
+  // Mac 外壳给的是空令牌：自己的后台没在跑，端口上可能是别的程序，什么都不发。
+  const api = (path, options = {}) => (window.__BRIDGE_TOKEN__ === '' ? Promise.reject(new Error('后台没在运行')) : fetch(ENDPOINT + path, {
     cache: 'no-store', ...options, headers: { 'X-Bridge-Token': window.__BRIDGE_TOKEN__ || '' },
-  });
+  }));
   const send = (p) => { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.capture) window.webkit.messageHandlers.capture.postMessage(p); };
 
   const input = $('q');

@@ -3,6 +3,7 @@
 //
 // 只记录状态和标题，不读对话内容。第一次读取只当基线，重启不会把旧任务再提醒一遍。
 import { readConfig } from './config.mjs';
+import { folderName } from './platform.mjs';
 import { limitScopes, usedUpLimits } from './quota.mjs';
 import { GROUPS } from './antigravity-usage.mjs';
 import { resumeUrl } from './status.mjs';
@@ -22,7 +23,7 @@ const TOOL_NAME = {
   codex: 'Codex',
   dsh: 'DeepSeek',
   antigravity: 'Antigravity',
-  cursor: 'Cursor',
+  cursor: 'Grok Build',
   grok: 'Grok',
 };
 const WINDOW_NAME = { five_hour: '5 小时', weekly: '每周' };
@@ -59,6 +60,7 @@ export function createAlerts({
   const events = [];
   const lastStatus = new Map();   // id -> status
   const lastEnded = new Map();    // id -> when its latest turn ended
+  const lastAsked = new Map();   // 在等你的那句是什么时候问的
   const reminders = new Map();    // id -> { lastAt, count }
   let primed = false;
   const fired = new Map();        // 提醒过的额度：'codex:low:five_hour' -> 重置时间，'dsh:used' -> true
@@ -74,7 +76,7 @@ export function createAlerts({
   function push(kind, { sound, notify, title, plain, body, session = null, plainBody = session ? '点一下回到对话' : body, tasks, resume = null }) {
     const { alerts } = config();
     if (alerts.pausedUntil > now()) return;
-    const volume = alerts.volume;
+    const volume = alerts.muted ? 0 : alerts.volume;
     const wantsSound = sound !== 'none' && volume > 0;
     if (!wantsSound && !notify) return;
     seq += 1;
@@ -123,7 +125,7 @@ export function createAlerts({
     if (tool && !tool[which]) return;
     const name = toolName(s);
     // 没有标题时用项目文件夹名，不把完整路径放进通知。
-    const label = s.title || (s.project ? String(s.project).split('/').filter(Boolean).pop() || '' : '');
+    const label = s.title || folderName(s.project);
     const text = {
       wait: [name + ' 在等你', name + ' 有 1 个任务在等你'],
       remind: [name + ' 还在等你', name + ' 有 1 个任务还在等你'],
@@ -145,6 +147,8 @@ export function createAlerts({
     const { alerts } = config();
     const t = now();
     const listed = new Set();
+    // 第一次见到就已经在等你的（刚打开、从归档里恢复）：等了多久，就当已经催过几次，不从头再催一遍。
+    const alreadyWaited = (s) => ({ lastAt: t, count: alerts.remind > 0 ? Math.floor((t - (s.askedAt ?? s.updatedAt ?? t)) / (alerts.remind * 60_000)) : 0 });
     for (const s of sessions) {
       listed.add(s.id);
       const known = lastStatus.has(s.id);
@@ -154,20 +158,26 @@ export function createAlerts({
       const endedBefore = lastEnded.get(s.id);
       const ended = s.turnEndedAt ?? null;
       lastEnded.set(s.id, ended);
-      const justEnded = known && (ended !== null ? ended !== endedBefore : (s.status === 'finished' && before !== 'finished'));
+      // 有结束时间的，第一次见到也算：那是很久没列出来、刚回去问完一句的。
+      const justEnded = ended !== null ? ended !== endedBefore : known && s.status === 'finished' && before !== 'finished';
       if (s.status !== 'waiting') reminders.delete(s.id);
       if (!primed) {
-        if (s.status === 'waiting') reminders.set(s.id, { lastAt: t, count: 0 });
+        if (s.status === 'waiting') reminders.set(s.id, alreadyWaited(s));
         continue;
       }
-      if (s.status === 'waiting' && before !== 'waiting') {
-        reminders.set(s.id, { lastAt: t, count: 0 });
+      // 上一个问题还没回，又问了新的：也是刚开始等你。
+      const askedBefore = lastAsked.get(s.id);
+      lastAsked.set(s.id, s.status === 'waiting' ? s.askedAt : null);
+      const askedAnew = s.status === 'waiting' && Boolean(askedBefore && s.askedAt) && askedBefore !== s.askedAt;
+      if (s.status === 'waiting' && (before !== 'waiting' || askedAnew)) {
+        reminders.set(s.id, known ? { lastAt: t, count: 0 } : alreadyWaited(s));
         // 第一次见到、却早就在等你的，是从归档里恢复或刚连上的，不是刚发生的。
-        if (known || t - (s.updatedAt ?? t) < NEWS_MS) sessionAlert('wait', s);
+        if (known || t - (s.askedAt ?? s.updatedAt ?? t) < NEWS_MS) sessionAlert('wait', s);
       } else if (known && s.status === 'stopped' && before !== 'stopped') {
         // 因为额度停下的，由「额度用尽」那条一起说。
         if (s.stop && s.stop.reason === 'error') sessionAlert('stopped', s);
-      } else if (justEnded && s.status !== 'waiting' && s.status !== 'stopped') {
+      } else if (justEnded && s.status !== 'stopped') {
+        // 也包括还在等你回答时，后台那边跑完了的。
         sessionAlert('done', s);
       } else if (s.status === 'waiting' && alerts.remind > 0) {
         const r = reminders.get(s.id) || { lastAt: t, count: 0 };
@@ -175,7 +185,7 @@ export function createAlerts({
         if (r.count < MAX_REMINDERS && t - r.lastAt >= alerts.remind * 60_000) {
           r.count += 1;
           r.lastAt = t;
-          const waited = t - (s.updatedAt || t);
+          const waited = t - (s.askedAt || s.updatedAt || t);
           sessionAlert('remind', s, waited >= 60_000 ? ' · 等了 ' + spanText(waited) : '');
         }
       }

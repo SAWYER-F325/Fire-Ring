@@ -4,9 +4,9 @@
 // 日志本身也只记状态变化，不含对话内容。
 import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
+import { WINDOWS, logFile as defaultLogFile } from './platform.mjs';
 
-export const LOG_FILE = process.env.FIRE_RING_LOG_FILE || path.join(os.homedir(), 'Library', 'Logs', 'Fire Ring', 'bridge.log');
+export const LOG_FILE = defaultLogFile();
 const LOG_LINES = 400;
 
 /** 去掉看起来像凭据的东西。 */
@@ -46,7 +46,7 @@ export function buildDiagnostics(facts, { logFile = LOG_FILE, now = new Date() }
     block('网络线路', facts.route),
     block('连接的工具', facts.tools),
     block('设置', facts.config),
-    block('刘海', facts.notch),
+    block(WINDOWS ? '顶部卡片' : '刘海', facts.notch),
     block('DeepSeek 余额', facts.deepseek),
     block('更新', facts.update),
     block('运行日志（最后 ' + LOG_LINES + ' 行）', tail(logFile, LOG_LINES)),

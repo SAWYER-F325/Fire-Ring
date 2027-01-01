@@ -174,6 +174,7 @@
   }
   .brandBtn.hot { background: rgba(255,138,61,.16); color: var(--ink); transition-duration: 240ms; }
   .brandBtn:active { transform: scale(.96); }
+  .nothing { padding: 12px 10px 14px; text-align: center; font-size: 12px; line-height: 18px; color: var(--ink-2); }
   .groupLabel { position: relative; height: 24px; padding: 0 10px; font-size: 11px; color: var(--ink-2); }
   .groupLabel > .burnable { height: 100%; display: flex; align-items: center; justify-content: space-between; }
   .clearAll {
@@ -284,8 +285,8 @@
   let BAR = 32;
   let NOTCH = 160;
   function applyGeometry(g) {
-    BAR = Math.round(g.barHeight || 32);
-    NOTCH = Math.round(g.notchWidth || 160);
+    BAR = Math.round(g.barHeight ?? 32);   // Windows 上没有刘海：0，平时什么都不露，鼠标移到顶部中间才展开
+    NOTCH = Math.round(g.notchWidth ?? 160);
     root.style.setProperty('--bar', BAR + 'px');
     root.style.setProperty('--notch', NOTCH + 'px');
   }
@@ -304,7 +305,7 @@
   let autoPeek = true;
   let peekWait = true;           // 等你时也自动弹出
   let fullMode = 'hide';         // 全屏 App 里：hide 收起 / waiting 只在等你时显示 / show 照常
-  let fullscreen = false;        // App 告诉这里：刘海所在的屏幕上是不是全屏 App
+  let fullscreen = window.__FULLSCREEN__ === true;   // App 告诉这里：刘海所在的屏幕上是不是全屏 App
   let shownNow = true;
   let visibilitySynced = false;
   let paused = false;
@@ -326,34 +327,41 @@
   let peekIds = null;
   let peekTimer = null;
   let hovering = false;
+  let nothing = false;           // 移上来时一件事都没有：Windows 上平时看不见它，也要给个回应
   let hotEl = null;
-  let arrivalsReady = false;
-  let lastFinishedAt = 0;
-  let knownWaiting = new Set();
+  // 网页会被换掉（息屏久了、崩了、没动静了）：接着上一个网页看到的地方往下，这期间完成的、开始等你的照样弹。
+  const SEEN = window.__SEEN__ || null;
+  let arrivalsReady = Boolean(SEEN);
+  let lastFinishedAt = SEEN ? SEEN.finishedAt : 0;
+  let knownWaiting = new Set(SEEN ? SEEN.waiting : []);
+  let lastSeen = '';
+  let heard = false;             // 后台回过话了
   let taskView = null;           // 手上的事：{ on, quiet, alert, tasks }
-  let taskSeq = null;            // 已经弹过的提醒
+  let taskSeq = SEEN ? SEEN.task : null;   // 已经弹过的提醒
   let taskPeekIds = null;        // 正在弹出的提醒里还剩哪几件
   const TASK_PEEK_MS = 15000;
   const heldTasks = new Map();   // 被顶掉、还没看到的提醒：id -> 记下时的 { focus, dueAt }
   let heldTimer = null;
   let enterTimer = null;
 
-  const api = (path, options = {}) => fetch(ENDPOINT + path, {
+  // Mac 外壳给的是空令牌：自己的后台没在跑，端口上可能是别的程序，什么都不发。
+  const api = (path, options = {}) => (window.__BRIDGE_TOKEN__ === '' ? Promise.reject(new Error('后台没在运行')) : fetch(ENDPOINT + path, {
     cache: 'no-store', ...options, headers: { 'X-Bridge-Token': window.__BRIDGE_TOKEN__ || '' },
-  });
+  }));
   const log = (m) => { api('/log?m=' + encodeURIComponent('[island] ' + m), { method: 'POST' }).catch(() => {}); };
+  const say = (mac, windows) => (window.__WINDOWS__ === true ? windows : mac);
   const send = (p) => { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ui) window.webkit.messageHandlers.ui.postMessage(p); };
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const byId = (id) => sessions.find((s) => s.id === id);
   const label = (s) => s.title || s.project || s.id.slice(0, 8);
   const providerName = (s) => s.providerName || ({
     codex: 'Codex', claude: 'Claude', dsh: 'DeepSeek',
-    antigravity: 'Antigravity', cursor: 'Cursor', grok: 'Grok',
+    antigravity: 'Antigravity', cursor: 'Grok Build', grok: 'Grok',
   }[s.provider] || '');
   // 第二行开头的小 logo：一眼认出是哪个软件。图标来自各家的 App 或官网，只用来标明来源。
   const LOGOS = new Set(['claude', 'codex', 'dsh', 'antigravity', 'cursor', 'grok']);
   const logo = (s) => (LOGOS.has(s.provider) ? '<img class="logo" src="logos/' + s.provider + '.png" alt="" aria-hidden="true">' : '');
-  const projectName = (s) => (s.project || '').split('/').filter(Boolean).pop() || '';
+  const projectName = (s) => (s.project || '').split(/[\\/]/).filter(Boolean).pop() || '';
   const meta = (s) => [providerName(s), projectName(s)].filter(Boolean).join(' · ');
   const metaHtml = (s) => logo(s) + (s.status === 'stopped'
     ? '<span class="metaSplit"><span>' + esc(providerName(s)) + ' · </span>' +
@@ -387,7 +395,7 @@
   function timeText(s) {
     if (s.status === 'stopped') return '';   // 原因写在第二行
     if (s.status === 'running' && s.backgroundOnly) return '后台运行';
-    const since = s.status === 'finished' ? s.finishedAt : s.status === 'waiting' ? s.updatedAt : s.lastPromptAt;
+    const since = s.status === 'finished' ? s.finishedAt : s.status === 'waiting' ? s.askedAt || s.updatedAt : s.lastPromptAt;
     if (!since) return '';
     const past = Date.now() - since;
     if (s.status === 'waiting') return past >= MINUTE ? '等了 ' + span(past) : '刚刚';
@@ -589,7 +597,7 @@
 
   const BRAND = '<div class="brandRow" aria-label="Fire Ring">' +
     '<div class="brandLeft"><svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path fill="#e0231c" d="M12 1C13.2 5.5 20 9 20 15.5C20 20 16.4 23 12 23C7.6 23 4 20 4 15.5C4 12.5 5.6 10 7.5 8.5C7.9 10.3 8.7 11.3 9.9 11.8C9.5 7.8 10.4 4 12 1Z"/><path fill="#ff7a2b" d="M12.5 8C13.3 11 17 13 17 17C17 20.2 14.8 22.3 12 22.3C9.2 22.3 7 20.2 7 17.2C7 15.4 7.9 14 9 13C9.3 14.2 9.8 14.9 10.7 15.3C10.5 12.6 11.2 10 12.5 8Z"/><path fill="#ffd84a" d="M12.3 14.5C12.8 16.2 14.7 17.2 14.7 19.2C14.7 20.8 13.5 21.8 12 21.8C10.5 21.8 9.3 20.8 9.3 19.3C9.3 17.7 11.6 16.5 12.3 14.5Z"/></svg><span>Fire Ring</span></div>' +
-    '<div class="brandActs"><button class="brandBtn" data-act="capture" title="记一件事">记一件事</button><button class="brandBtn" data-act="openPanel" title="打开菜单栏面板">面板</button><button class="brandBtn" data-act="openPreferences" title="打开设置">设置</button></div>' +
+    '<div class="brandActs"><button class="brandBtn" data-act="capture" title="记一件事">记一件事</button><button class="brandBtn" data-act="openPanel" title="' + say('打开菜单栏面板', '打开面板') + '">面板</button><button class="brandBtn" data-act="openPreferences" title="打开设置">设置</button></div>' +
     '</div>';
 
   function listHtml(groups, tasks) {
@@ -638,7 +646,8 @@
     if (taskPeekIds && !taskRows.length) { clearPeek(); showList = false; }
 
     const total = waiting.length + stopped.length + finished.length + running.length + (demoItem ? 1 : 0) + tasks.length;
-    const mode = !showList || !total ? null : peekIds ? 'peek' : taskPeekIds ? 'tasks' : 'list';
+    if (total) nothing = false;
+    const mode = !showList || !(total || nothing) ? null : peekIds ? 'peek' : taskPeekIds ? 'tasks' : 'list';
     if (!mode) {
       cardHost.querySelector('.card')?.classList.remove('in');
       layout(null);
@@ -669,7 +678,7 @@
       lastSignature = signature;
       hotEl = null;
       cardEl.querySelector('.cardInner').innerHTML = mode === 'peek' ? peekHtml(peekRows, moreCount)
-        : mode === 'tasks' ? taskPeekHtml(taskRows) : listHtml(groups, tasks);
+        : mode === 'tasks' ? taskPeekHtml(taskRows) : listHtml(groups, tasks) || '<div class="nothing">现在没有任务</div>';
     }
 
     layout(mode);
@@ -892,7 +901,8 @@
       enterTimer = setTimeout(() => {
         if (peekIds || taskPeekIds || showList) return;
         const anything = sessions.some((s) => s.status !== 'idle' && (!onlyWaiting() || s.status === 'waiting')) || openTasks().length > 0;
-        if (anything) { showList = true; render(); }
+        nothing = !anything && heard && window.__WINDOWS__ === true;   // 后台还没回话时不说
+        if (anything || nothing) { showList = true; render(); }
       }, HOVER_MS);
       return;
     }
@@ -1004,6 +1014,14 @@
     render();
   };
 
+  // 看到哪儿了，交给外壳记着：换了新网页时由它带进来（__SEEN__）。
+  function tellSeen() {
+    const seen = arrivalsReady ? { finishedAt: lastFinishedAt, waiting: [...knownWaiting], task: taskSeq } : null;
+    if (JSON.stringify(seen) === lastSeen) return;
+    lastSeen = JSON.stringify(seen);
+    send({ kind: 'seen', seen });
+  }
+
   function apply(data) {
     forwardAlerts(data.alerts);
     latestSessions = Array.isArray(data.sessions) ? data.sessions : [];
@@ -1014,7 +1032,7 @@
     }
     peekWait = data.peekWait !== false;
     fullMode = ['hide', 'waiting', 'show'].includes(data.fullscreen) ? data.fullscreen : 'hide';
-    if (!enabled) { sessions = []; showList = false; clearPeek(); heldTasks.clear(); arrivalsReady = false; cardHost.innerHTML = ''; updateVisibility(); return; }
+    if (!enabled) { sessions = []; showList = false; clearPeek(); heldTasks.clear(); arrivalsReady = heard = false; cardHost.innerHTML = ''; tellSeen(); updateVisibility(); return; }
 
     autoPeek = data.autoPeek !== false;
     peekMs = (data.peekSeconds || 6) * 1000;
@@ -1026,10 +1044,14 @@
     const gone = clearableLines('finished').concat(clearableLines('stopped')).filter((line) => was.get(line.dataset.id) === line.dataset.status && (byId(line.dataset.id)?.status ?? 'idle') === 'idle');
     if (gone.length) burnAway(gone, 80).then(render);
     updateVisibility();
+    const first = !heard;
+    heard = true;
     checkArrivals();
     checkTaskAlert();
+    tellSeen();
     showDemo(data.demo);
     render();
+    if (first && hovering && window.__WINDOWS__ === true) window.__setHover(true);   // 后台回话前就移上来了：现在有东西可看了
   }
 
   // Each distinct failure is written to the bridge log once, so a stuck notch
@@ -1091,7 +1113,8 @@
   log('started');
   document.fonts.ready.then(() => { lastFrameKey = ''; render(); });
   listen();
-  setInterval(() => { if (showList && shownNow && !paused) render(); }, CLOCK_MS);
+  // 收起时也要跑：被顶掉的提醒靠它再弹出来；没有变化就什么都不画。
+  setInterval(() => { if (shownNow && !paused) render(); }, CLOCK_MS);
 </script>
 </body>
 </html>

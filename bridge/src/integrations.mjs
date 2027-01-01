@@ -1,4 +1,4 @@
-// Which AI tools are on this Mac, and connecting Fire Ring to DeepSeek Harness.
+// Which AI tools are on this computer, and connecting Fire Ring to DeepSeek Harness.
 //
 // Claude Code and Codex need nothing installed: Fire Ring reads the files they
 // already write. DeepSeek Harness gets a small plugin (integrations/
@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PLUGIN_TOKEN_FILE, readConfig, writeSecret } from './config.mjs';
+import { WINDOWS, claudeDesktopSessionRoots, grokDesktopData, hookCommand } from './platform.mjs';
 
 const HOME = os.homedir();
 const exists = (p) => {
@@ -27,19 +28,19 @@ const PLUGIN_NAME = '@local/dsh-sessions';
 // Kept inside DeepSeek Harness's own folder: no spaces in the path (its package
 // manager links by path), and it survives Fire Ring updates.
 const PLUGIN_HOME = path.join(DSH_HOME, 'plugins', 'fire-ring');
+const PLUGIN_LINK = path.join(DSH_PROFILE, 'node_modules', '@local', 'dsh-sessions');
 
 const agyHome = () => process.env.FIRE_RING_ANTIGRAVITY_HOME || path.join(os.homedir(), '.gemini', 'antigravity');
 const cursorHome = () => process.env.FIRE_RING_CURSOR_HOME || path.join(os.homedir(), '.cursor');
 const grokHome = () => process.env.FIRE_RING_GROK_HOME || path.join(os.homedir(), '.grok');
-const grokDesktopHome = () => process.env.FIRE_RING_GROK_DESKTOP_HOME
-  || path.join(os.homedir(), 'Library', 'Application Support', 'com.grokapp.grok-app');
+const grokDesktopHome = () => process.env.FIRE_RING_GROK_DESKTOP_HOME || grokDesktopData();
 
 const HOOK_RELAY = fileURLToPath(new URL('./hook-relay.mjs', import.meta.url));
-const shellQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-const hookCommand = (provider) => `${shellQuote(process.execPath)} ${shellQuote(HOOK_RELAY)} --provider ${provider}`;
 const isOurHook = (cmd, provider) => typeof cmd === 'string' && cmd.includes('hook-relay.mjs') && cmd.includes('--provider ' + provider);
 
-const CURSOR_EVENTS = [
+// Cursor starts a PowerShell for every event on Windows, slow and in some
+// versions with a window that takes the keyboard: there, only the start and end.
+const CURSOR_EVENTS = WINDOWS ? ['beforeSubmitPrompt', 'stop'] : [
   'beforeSubmitPrompt', 'afterAgentThought', 'beforeShellExecution', 'afterShellExecution',
   'beforeMCPExecution', 'afterMCPExecution', 'afterFileEdit', 'afterAgentResponse', 'stop',
 ];
@@ -61,16 +62,18 @@ export function connectCursorHooks() {
   const dir = cursorHome();
   const file = path.join(dir, 'hooks.json');
   fs.mkdirSync(dir, { recursive: true });
-  const existed = exists(file);
-  const data = readJson(file) || { version: 1, hooks: {} };
-  if (existed && !exists(file + '.fire-ring-backup')) {
+  const before = readToChange(file);
+  const data = before || { version: 1, hooks: {} };
+  const known = data.hooks === undefined || isPlain(data.hooks) && CURSOR_EVENTS.every((ev) => data.hooks[ev] === undefined || Array.isArray(data.hooks[ev]));
+  if (!known) throw new Error(notOurs(file));
+  if (before && !exists(file + '.fire-ring-backup')) {
     fs.copyFileSync(file, file + '.fire-ring-backup');
   }
   data.version = data.version || 1;
-  data.hooks = data.hooks && typeof data.hooks === 'object' ? data.hooks : {};
-  const cmd = hookCommand('cursor');
+  data.hooks ??= {};
+  const cmd = hookCommand('cursor', HOOK_RELAY);
   for (const ev of CURSOR_EVENTS) {
-    const list = Array.isArray(data.hooks[ev]) ? data.hooks[ev] : [];
+    const list = data.hooks[ev] ?? [];
     if (!list.some((e) => isOurHook(e && e.command, 'cursor'))) {
       list.push({ command: cmd });
     }
@@ -91,7 +94,8 @@ export function disconnectCursorHooks() {
       if (filtered.length) data.hooks[ev] = filtered;
       else delete data.hooks[ev];
     }
-    if (Object.keys(data.hooks).length === 0 && !exists(file + '.fire-ring-backup')) {
+    const onlyOurs = Object.keys(data.hooks).length === 0 && Object.keys(data).every((key) => key === 'version' || key === 'hooks');
+    if (onlyOurs && !exists(file + '.fire-ring-backup')) {
       fs.rmSync(file, { force: true });
     } else {
       fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
@@ -108,7 +112,7 @@ export function grokHookState() {
 export function connectGrokHooks() {
   const dir = path.join(grokHome(), 'hooks');
   fs.mkdirSync(dir, { recursive: true });
-  const cmd = hookCommand('grok');
+  const cmd = hookCommand('grok', HOOK_RELAY);
   const hooks = {};
   for (const ev of GROK_EVENTS) {
     const entry = { hooks: [{ type: 'command', command: cmd }] };
@@ -135,7 +139,18 @@ function pluginSource() {
   return candidates.find((p) => exists(path.join(p, 'package.json'))) || null;
 }
 
-const appInstalled = (name) => exists(path.join('/Applications', name)) || exists(path.join(HOME, 'Applications', name));
+// Where each one's installer puts it unless told otherwise.
+const PROGRAMS = path.join(process.env.LOCALAPPDATA || '', 'Programs');
+const WINDOWS_APPS = {
+  'DeepSeek Harness.app': [path.join(PROGRAMS, 'DeepSeek Harness', 'DeepSeek Harness.exe')],
+  'Antigravity.app': [path.join(PROGRAMS, 'antigravity', 'Antigravity.exe')],
+  'Cursor.app': [path.join(PROGRAMS, 'cursor', 'Cursor.exe'), path.join(process.env.ProgramFiles || '', 'cursor', 'Cursor.exe')],
+  'Grok.app': [path.join(process.env.LOCALAPPDATA || '', 'Grok', 'grok-app.exe')],
+};
+const appInstalled = (name) => (WINDOWS ? WINDOWS_APPS[name] || [] : [path.join('/Applications', name), path.join(HOME, 'Applications', name)]).some(exists);
+
+// Cursor until 2026-11-30; an update leaves the old name on the app, a new install does not.
+const grokBuildInstalled = () => appInstalled('Grok Build.app') || appInstalled('Cursor.app');
 
 const codexAppInstalled = () => appInstalled('Codex.app')
   || ['/Applications', path.join(HOME, 'Applications')].some((dir) =>
@@ -144,10 +159,21 @@ const codexAppInstalled = () => appInstalled('Codex.app')
 
 function readJson(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));   // Windows editors may put a mark in front
   } catch {
     return null;
   }
+}
+
+const isPlain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const notOurs = (file) => `${file} 里的内容读不懂，没有改动它。请先把这个文件改对，再连接`;
+
+/** A settings file of the person's own, about to be added to: one that is there but cannot be read is left alone. */
+function readToChange(file) {
+  const data = readJson(file);
+  if (isPlain(data)) return data;
+  if (fs.lstatSync(file, { throwIfNoEntry: false })) throw new Error(notOurs(file));
+  return null;
 }
 
 function dshPluginState() {
@@ -156,8 +182,7 @@ function dshPluginState() {
   const dep = pkg.dependencies && pkg.dependencies[PLUGIN_NAME];
   const bundled = pkg.dsh && pkg.dsh.profile && Array.isArray(pkg.dsh.profile.bundles) && pkg.dsh.profile.bundles.includes(PLUGIN_NAME);
   if (!dep || !bundled) return 'off';
-  const linked = path.join(DSH_PROFILE, 'node_modules', '@local', 'dsh-sessions');
-  return exists(path.join(linked, 'package.json')) ? 'on' : 'broken';
+  return exists(path.join(PLUGIN_LINK, 'package.json')) ? 'on' : 'broken';
 }
 
 /** What the setup screen shows about each tool: installed here, and connected to Fire Ring. */
@@ -167,7 +192,7 @@ export function detectTools() {
     {
       id: 'claude',
       name: 'Claude Code',
-      found: exists(path.join(HOME, '.claude', 'projects')) || exists(path.join(HOME, 'Library', 'Application Support', 'Claude', 'claude-code-sessions')),
+      found: exists(path.join(HOME, '.claude', 'projects')) || claudeDesktopSessionRoots().some(exists),
       app: appInstalled('Claude.app'),
       connected: providers.claude,
     },
@@ -196,9 +221,9 @@ export function detectTools() {
     },
     {
       id: 'cursor',
-      name: 'Cursor',
-      found: exists(cursorHome()) || appInstalled('Cursor.app'),
-      app: appInstalled('Cursor.app'),
+      name: 'Grok Build',
+      found: exists(cursorHome()) || grokBuildInstalled(),
+      app: grokBuildInstalled(),
       hook: cursorHookState(),
       connected: providers.cursor,
     },
@@ -213,11 +238,13 @@ export function detectTools() {
   ];
 }
 
+// Written with forward slashes on Windows too, the way pnpm writes it.
+const linkTo = (dir) => 'link:' + dir.split(path.sep).join('/');
+
 // pnpm-lock.yaml keeps the profile's own dependencies under `importers: .:`.
 // Only that one entry is touched; anything unexpected leaves the file alone.
 function lockWithPlugin(text, target) {
-  const relative = path.relative(DSH_PROFILE, target);
-  const entry = `      '${PLUGIN_NAME}':\n        specifier: link:${target}\n        version: link:${relative}\n`;
+  const entry = `      '${PLUGIN_NAME}':\n        specifier: ${linkTo(target)}\n        version: ${linkTo(path.relative(DSH_PROFILE, target))}\n`;
   const existing = new RegExp(`      '${PLUGIN_NAME.replace('/', '\\/')}':\\n        specifier: [^\\n]*\\n        version: [^\\n]*\\n`);
   if (existing.test(text)) return text.replace(existing, entry);
   if (text.includes('\n  .:\n    dependencies:\n')) return text.replace('\n  .:\n    dependencies:\n', '\n  .:\n    dependencies:\n' + entry);
@@ -244,7 +271,14 @@ function pluginClient(source) {
 function installPlugin(source) {
   const client = pluginClient(source);
   // 复制过去的 client.js 只有占位符；带钥匙的内容另写成私有新文件，再整个换上。
-  fs.cpSync(source, PLUGIN_HOME, { recursive: true, force: true });
+  // 逐个复制，不用 fs.cpSync：它在 Windows 上会读错中文用户名的文件夹。
+  for (const entry of fs.readdirSync(source, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const from = path.join(entry.parentPath, entry.name);
+    const to = path.join(PLUGIN_HOME, path.relative(source, from));
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+  }
   writeSecret(path.join(PLUGIN_HOME, 'client.js'), client);
 }
 
@@ -270,6 +304,11 @@ export function syncDeepSeekPlugin() {
   return true;
 }
 
+/** Takes away the link and never what it points at. A folder in its place is not ours: it stays as it is. */
+function removeLink() {
+  if (fs.lstatSync(PLUGIN_LINK, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(PLUGIN_LINK);
+}
+
 /** Installs the plugin into DeepSeek Harness. DSH must be restarted afterwards. */
 export function connectDeepSeek() {
   const source = pluginSource();
@@ -284,7 +323,7 @@ export function connectDeepSeek() {
   const pkg = readJson(pkgFile);
   if (!pkg) throw new Error('DeepSeek Harness 的 package.json 读不出来');
   fs.copyFileSync(pkgFile, pkgFile + '.fire-ring-backup');
-  pkg.dependencies = { ...(pkg.dependencies || {}), [PLUGIN_NAME]: 'link:' + PLUGIN_HOME };
+  pkg.dependencies = { ...(pkg.dependencies || {}), [PLUGIN_NAME]: linkTo(PLUGIN_HOME) };
   pkg.dsh = pkg.dsh || {};
   pkg.dsh.profile = pkg.dsh.profile || {};
   const bundles = Array.isArray(pkg.dsh.profile.bundles) ? pkg.dsh.profile.bundles : [];
@@ -301,11 +340,13 @@ export function connectDeepSeek() {
     }
   }
 
-  const linkDir = path.join(DSH_PROFILE, 'node_modules', '@local');
-  const link = path.join(linkDir, 'dsh-sessions');
+  const linkDir = path.dirname(PLUGIN_LINK);
   fs.mkdirSync(linkDir, { recursive: true });
-  fs.rmSync(link, { recursive: true, force: true });
-  fs.symlinkSync(path.relative(linkDir, PLUGIN_HOME), link);
+  removeLink();
+  if (exists(PLUGIN_LINK)) fs.renameSync(PLUGIN_LINK, PLUGIN_LINK + '.before-fire-ring-' + Date.now());
+  // A junction, which needs no administrator, takes only a full path.
+  if (WINDOWS) fs.symlinkSync(PLUGIN_HOME, PLUGIN_LINK, 'junction');
+  else fs.symlinkSync(path.relative(linkDir, PLUGIN_HOME), PLUGIN_LINK);
   console.log('[setup] DeepSeek Harness plugin connected at ' + PLUGIN_HOME);
   return dshPluginState();
 }
@@ -314,6 +355,12 @@ export function connectDeepSeek() {
 export function disconnectDeepSeek() {
   const pkgFile = path.join(DSH_PROFILE, 'package.json');
   const pkg = readJson(pkgFile);
+  // A plugin of that name from somewhere else is not ours to take out.
+  const from = pkg?.dependencies?.[PLUGIN_NAME];
+  if (from && from !== linkTo(PLUGIN_HOME)) {
+    console.log('[setup] left alone: ' + PLUGIN_NAME + ' in DeepSeek Harness is not the one Fire Ring installed');
+    return dshPluginState();
+  }
   if (pkg) {
     if (pkg.dependencies) delete pkg.dependencies[PLUGIN_NAME];
     const bundles = pkg.dsh && pkg.dsh.profile && pkg.dsh.profile.bundles;
@@ -322,7 +369,7 @@ export function disconnectDeepSeek() {
   }
   const lockFile = path.join(DSH_PROFILE, 'pnpm-lock.yaml');
   if (exists(lockFile)) fs.writeFileSync(lockFile, lockWithoutPlugin(fs.readFileSync(lockFile, 'utf8')));
-  fs.rmSync(path.join(DSH_PROFILE, 'node_modules', '@local', 'dsh-sessions'), { force: true });
+  removeLink();
   fs.rmSync(PLUGIN_HOME, { recursive: true, force: true });
   console.log('[setup] DeepSeek Harness plugin removed');
   return dshPluginState();

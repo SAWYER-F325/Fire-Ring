@@ -4,11 +4,13 @@
 //   FireRing-X.Y.Z-arm64.zip          the app, zipped with ditto
 //   FireRing-X.Y.Z-arm64.zip.sha256   its SHA-256, as `shasum -a 256` prints it
 // (and the same pair for x86_64). The .dmg next to them is for people
-// downloading by hand; the updater never uses it.
+// downloading by hand; the updater never uses it. On Windows the pair is the
+// installer itself, Fire-Ring-X.Y.Z-windows-x64.exe, and its .sha256.
 //
 // The bridge downloads and checks the zip, unpacks it and confirms it is Fire
 // Ring at the promised version. Swapping the app itself is left to the app,
-// which quits, lets a small script move the new copy in, and reopens.
+// which quits, lets a small script move the new copy in, and reopens; on Windows
+// it quits and lets the installer do the same.
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -16,11 +18,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { APP_PATH, UPDATE_REPO, UPDATES_DIR, VERSION, readConfig } from './config.mjs';
 import { currentRoute, downloadThroughEgress, getThroughEgress } from './egress.mjs';
+import { WINDOWS } from './platform.mjs';
 
 const CHECK_EVERY_MS = 6 * 60 * 60_000;
 const FIRST_CHECK_DELAY_MS = 60_000;
+const CLEAR_DELAY_MS = 30_000;
 const BUNDLE_ID = 'dev.firering.app';
-const ARCH = os.arch() === 'arm64' ? 'arm64' : 'x86_64';
+// Windows on Arm runs the x64 version.
+const ARCH = WINDOWS ? 'x64' : os.arch() === 'arm64' ? 'arm64' : 'x86_64';
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 // phase: idle | checking | latest | available | downloading | ready | error | unconfigured
@@ -36,6 +41,7 @@ let status = {
 };
 let inflight = null;
 let onChange = () => {};
+let net = { get: getThroughEgress, download: downloadThroughEgress };
 
 const set = (patch) => {
   status = { ...status, ...patch };
@@ -61,11 +67,11 @@ export function compareVersions(a, b) {
 }
 
 /** The pieces of a GitHub "latest release" answer the updater needs. */
-export function releaseInfo(body, arch = ARCH) {
+export function releaseInfo(body, arch = ARCH, windows = WINDOWS) {
   const version = parseVersion(body && body.tag_name) ? String(body.tag_name).replace(/^v/, '') : null;
   if (!version) return null;
   const assets = Array.isArray(body.assets) ? body.assets : [];
-  const zipName = `FireRing-${version}-${arch}.zip`;
+  const zipName = windows ? `Fire-Ring-${version}-windows-${arch}.exe` : `FireRing-${version}-${arch}.zip`;
   const zip = assets.find((a) => a.name === zipName);
   const sum = assets.find((a) => a.name === zipName + '.sha256');
   return {
@@ -85,13 +91,15 @@ async function check() {
   if (currentRoute().offline) return set({ phase: 'offline', error: null });
   set({ phase: 'checking', error: null });
   try {
-    const response = await getThroughEgress(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, headers);
+    const response = await net.get(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, headers);
     if (response.status === 404) {
       return set({ phase: 'latest', checkedAt: Date.now(), latest: null });   // no release published yet
     }
     if (response.status !== 200) throw new Error('GitHub 返回 HTTP ' + response.status);
     const info = releaseInfo(JSON.parse(response.body));
     if (!info) throw new Error('最新发布的版本号无法识别');
+    // A release for macOS alone is no news on Windows.
+    if (WINDOWS && !info.zip) return set({ phase: 'latest', checkedAt: Date.now(), latest: null, staged: null });
     const newer = compareVersions(info.version, VERSION) > 0;
     const keepStaged = status.staged && status.latest && status.latest.version === info.version;
     set({
@@ -124,17 +132,19 @@ async function download() {
   if (!info || compareVersions(info.version, VERSION) <= 0) throw new Error('没有可安装的新版本');
   if (!info.zip || !info.sha256Url) throw new Error('这个版本没有适合本机芯片（' + ARCH + '）的安装文件');
   const dir = path.join(UPDATES_DIR, info.version);
+  // An earlier download is no longer staged from here on: the new one lands on
+  // the same path, and until it has been checked nothing may install it.
+  set({ phase: 'downloading', progress: 0, staged: null, error: null });
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const zipFile = path.join(dir, info.zip.name);
   const sumFile = zipFile + '.sha256';
-  set({ phase: 'downloading', progress: 0, error: null });
 
-  await downloadThroughEgress(info.sha256Url, sumFile, { headers, maxBytes: 4096 });
+  await net.download(info.sha256Url, sumFile, { headers, maxBytes: 4096 });
   const expected = (fs.readFileSync(sumFile, 'utf8').match(/\b[0-9a-f]{64}\b/i) || [])[0];
   if (!expected) throw new Error('校验文件格式不对');
   let lastShown = 0;
-  await downloadThroughEgress(info.zip.url, zipFile, {
+  await net.download(info.zip.url, zipFile, {
     headers,
     onProgress: (got, total) => {
       const p = total ? got / total : 0;
@@ -144,7 +154,16 @@ async function download() {
       }
     },
   });
-  if ((await sha256Of(zipFile)).toLowerCase() !== expected.toLowerCase()) throw new Error('下载的文件校验不通过，已丢弃');
+  if ((await sha256Of(zipFile)).toLowerCase() !== expected.toLowerCase()) {
+    fs.rmSync(zipFile, { force: true });
+    throw new Error('下载的文件校验不通过，已丢弃');
+  }
+
+  if (WINDOWS) {
+    console.log('[update] ' + info.version + ' downloaded and checked');
+    set({ phase: 'ready', progress: 1, staged: zipFile });
+    return;
+  }
 
   const unpack = path.join(dir, 'app');
   await run('/usr/bin/ditto', ['-x', '-k', zipFile, unpack]);
@@ -194,12 +213,26 @@ export function downloadUpdate() {
   return inflight;
 }
 
+function clearInstalled() {
+  let versions = [];
+  try { versions = fs.readdirSync(UPDATES_DIR); } catch { return; }
+  for (const version of versions) {
+    if (parseVersion(version) && compareVersions(version, VERSION) <= 0) fs.rm(path.join(UPDATES_DIR, version), { recursive: true, force: true }, () => {});
+  }
+}
+
 /** Starts the periodic check; `changed` hears every status change. */
 export function startUpdateChecks(changed) {
   onChange = changed;
+  if (WINDOWS) {
+    // The installer that brought this version here; at first it may still be finishing.
+    setTimeout(clearInstalled, CLEAR_DELAY_MS).unref();
+  }
   const tick = () => {
     if (readConfig().updates.autoCheck && !currentRoute().offline) checkForUpdate();
   };
   setTimeout(tick, FIRST_CHECK_DELAY_MS).unref();
   setInterval(tick, CHECK_EVERY_MS).unref();
 }
+
+export const _test = { answerWith: (fake) => { net = fake; } };

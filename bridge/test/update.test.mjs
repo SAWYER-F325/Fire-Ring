@@ -30,14 +30,27 @@ test('a release gives the zip and checksum for this chip only', () => {
       { name: 'FireRing-0.2.0.dmg', browser_download_url: 'https://x/a.dmg' },
     ],
   };
-  const arm = releaseInfo(body, 'arm64');
+  const arm = releaseInfo(body, 'arm64', false);
   assert.equal(arm.version, '0.2.0');
   assert.equal(arm.zip.url, 'https://x/arm.zip');
   assert.equal(arm.sha256Url, 'https://x/arm.zip.sha256');
-  const intel = releaseInfo(body, 'x86_64');
+  const intel = releaseInfo(body, 'x86_64', false);
   assert.equal(intel.zip.url, 'https://x/intel.zip');
   assert.equal(intel.sha256Url, null);   // no checksum published: cannot be installed
   assert.equal(releaseInfo({ tag_name: 'nightly' }), null);
+});
+
+test('on Windows a release gives the installer, and none when it has only the Mac app', () => {
+  const mac = [{ name: 'FireRing-0.5.0-arm64.zip', browser_download_url: 'https://x/arm.zip' }];
+  const body = { tag_name: 'v0.5.0', assets: [
+    ...mac,
+    { name: 'Fire-Ring-0.5.0-windows-x64.exe', browser_download_url: 'https://x/setup.exe', size: 10 },
+    { name: 'Fire-Ring-0.5.0-windows-x64.exe.sha256', browser_download_url: 'https://x/setup.exe.sha256' },
+  ] };
+  const found = releaseInfo(body, 'x64', true);
+  assert.equal(found.zip.url, 'https://x/setup.exe');
+  assert.equal(found.sha256Url, 'https://x/setup.exe.sha256');
+  assert.equal(releaseInfo({ ...body, assets: mac }, 'x64', true).zip, null);
 });
 
 test('only plain http://host:port proxies are accepted', () => {

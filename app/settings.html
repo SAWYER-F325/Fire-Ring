@@ -366,7 +366,7 @@
   <nav aria-label="设置分类">
     <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24"><use href="#logo"/></svg><span class="wordmark">Fire Ring</span></div>
     <button class="navItem" data-pane="connect"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5"/></svg>连接</button>
-    <button class="navItem" data-pane="notch"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8.5 4v1.5a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2V4"/></svg>刘海</button>
+    <button class="navItem" data-pane="notch"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8.5 4v1.5a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2V4"/></svg><span data-win="顶部卡片">刘海</span></button>
     <button class="navItem" data-pane="alerts"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/></svg>提醒</button>
     <button class="navItem" data-pane="tasks"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="7" r="1.6"/><circle cx="5" cy="17" r="1.6"/><path d="M10 7h10M10 17h10"/></svg>手上的事</button>
     <button class="navItem" data-pane="network"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>网络</button>
@@ -391,11 +391,11 @@
 
     <!-- 刘海 -->
     <section class="pane" id="pane-notch">
-      <h1>刘海</h1>
-      <p class="lede">刘海什么时候出现、什么时候自动弹出。</p>
+      <h1 data-win="顶部卡片">刘海</h1>
+      <p class="lede" data-win="任务完成或在等你时，屏幕顶部会滑下来一张卡片。平时把鼠标移到主屏幕顶部正中间，就能展开全部任务。">刘海什么时候出现、什么时候自动弹出。</p>
       <div class="card tryCard">
         <div class="title">试一下</div>
-        <div class="sub">刘海、通知、提示音按现在的设置来一遍</div>
+        <div class="sub" data-win="卡片、通知、提示音按现在的设置来一遍">刘海、通知、提示音按现在的设置来一遍</div>
         <div class="tryBtns">
           <button class="tryBtn wait" data-try="wait"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="currentColor"/></svg>等你</button>
           <button class="tryBtn done" data-try="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>完成</button>
@@ -406,7 +406,7 @@
       <h2>显示</h2>
       <div class="card">
         <div class="row">
-          <div class="text"><div class="title" id="l-island">刘海提示</div><div class="sub">关掉后只保留菜单栏图标，刘海不显示任何东西</div></div>
+          <div class="text"><div class="title" id="l-island" data-win="顶部卡片">刘海提示</div><div class="sub" data-win="关掉后不再弹卡片，鼠标移上去也不展开；提示音、通知和右下角的火苗图标不受影响">关掉后只保留菜单栏图标，刘海不显示任何东西</div></div>
           <button class="switch" data-key="island" role="switch" aria-labelledby="l-island"></button>
         </div>
         <div class="row" data-needs="island">
@@ -420,15 +420,15 @@
       <h2>弹出</h2>
       <div class="card">
         <div class="row" data-needs="island">
-          <div class="text"><div class="title" id="l-peekDone">完成时自动弹出</div><div class="sub">任务做完时，刘海向下展开一张卡片</div></div>
+          <div class="text"><div class="title" id="l-peekDone">完成时自动弹出</div><div class="sub" data-win="任务完成时，顶部弹出一张卡片">任务做完时，刘海向下展开一张卡片</div></div>
           <button class="switch" data-key="peekDone" role="switch" aria-labelledby="l-peekDone"></button>
         </div>
         <div class="row" data-needs="island">
-          <div class="text"><div class="title" id="l-peekWait">等你时自动弹出</div><div class="sub">需要你确认方案或批准操作时也展开</div></div>
+          <div class="text"><div class="title" id="l-peekWait">等你时自动弹出</div><div class="sub" data-win="需要你回答问题、确认方案或批准操作时也弹出">需要你回答问题、确认方案或批准操作时也展开</div></div>
           <button class="switch" data-key="peekWait" role="switch" aria-labelledby="l-peekWait"></button>
         </div>
         <div class="row" data-needs="island">
-          <div class="text"><div class="title">弹出停留</div><div class="sub">卡片展开后多久自己收起，鼠标停在上面时不收</div></div>
+          <div class="text"><div class="title">弹出停留</div><div class="sub" data-win="卡片多久后自己收起，鼠标停在上面时不收">卡片展开后多久自己收起，鼠标停在上面时不收</div></div>
           <div class="seg n3 compact" data-seg="stay" role="radiogroup" aria-label="弹出停留"><i></i>
             <button data-value="3" role="radio">3 秒</button><button data-value="6" role="radio">6 秒</button><button data-value="10" role="radio">10 秒</button>
           </div>
@@ -439,10 +439,10 @@
     <!-- 提醒 -->
     <section class="pane" id="pane-alerts">
       <h1>提醒</h1>
-      <p class="lede">没看刘海、开着全屏或人不在时，用提示音和系统通知提醒你。</p>
+      <p class="lede" data-win="没看到卡片、开着全屏或人不在时，用提示音和系统通知提醒你。">没看刘海、开着全屏或人不在时，用提示音和系统通知提醒你。</p>
       <div class="card tryCard">
         <div class="title">试一下</div>
-        <div class="sub">刘海、通知、提示音按现在的设置来一遍</div>
+        <div class="sub" data-win="卡片、通知、提示音按现在的设置来一遍">刘海、通知、提示音按现在的设置来一遍</div>
         <div class="tryBtns">
           <button class="tryBtn wait" data-try="wait"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="currentColor"/></svg>等你</button>
           <button class="tryBtn done" data-try="done"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>完成</button>
@@ -454,7 +454,8 @@
       <div class="card">
         <div id="soundRows"></div>
         <div class="row" style="border-top:1px solid var(--line)">
-          <div class="text"><div class="title">音量</div><div class="sub">只影响 Fire Ring 的提示音</div></div>
+          <div class="text"><div class="title">音量</div><div class="sub" id="volSub"></div></div>
+          <button class="btn small" id="unmute" hidden>取消静音</button>
           <div class="slider"><input type="range" min="0" max="100" step="5" id="volume" aria-label="音量"><span id="volText"></span></div>
         </div>
       </div>
@@ -496,7 +497,7 @@
 
       <h2>按工具</h2>
       <div class="card" id="perTool"></div>
-      <p class="note2">点亮的才会响提示音、发通知。刘海和菜单栏照常显示。</p>
+      <p class="note2" data-win="点亮的才会响提示音、发通知。卡片照常弹出。">点亮的才会响提示音、发通知。刘海和菜单栏照常显示。</p>
 
       <h2>额度提醒</h2>
       <div class="card">
@@ -516,7 +517,7 @@
           <button class="switch" data-key="dsLowOn" role="switch" aria-labelledby="l-dsLow"></button>
         </div>
       </div>
-      <p class="note2">读不到 Cursor 的额度时，不会提醒。DeepSeek 余额要填了 Key 才能提醒：在菜单栏面板里打开显示后，每 10 分钟查一次；没打开时，只在保存 Key 和手动重查时查。</p>
+      <p class="note2" data-win="读不到 Grok Build 的额度时，不会提醒。DeepSeek 余额要填了 Key 才能提醒：在面板里打开显示后，每 10 分钟查一次；没打开时，只在保存 Key 和手动重查时查。">读不到 Grok Build 的额度时，不会提醒。DeepSeek 余额要填了 Key 才能提醒：在菜单栏面板里打开显示后，每 10 分钟查一次；没打开时，只在保存 Key 和手动重查时查。</p>
     </section>
 
     <!-- 手上的事 -->
@@ -525,7 +526,7 @@
       <p class="lede">随手记下手上的几件事。同一时间只有一件「正在做」，放下的事按你定的节奏提醒，相差 3 分钟以内的可能提前合并为一次。</p>
       <div class="card">
         <div class="row">
-          <div class="text"><div class="title" id="l-tasksOn">显示手上的事</div><div class="sub">关掉后菜单栏和刘海里都不显示，也不提醒。记下的事会留着</div></div>
+          <div class="text"><div class="title" id="l-tasksOn">显示手上的事</div><div class="sub" data-win="关掉后面板和屏幕顶部都不显示，也不提醒。记下的事会留着">关掉后菜单栏和刘海里都不显示，也不提醒。记下的事会留着</div></div>
           <button class="switch" data-key="tasksOn" role="switch" aria-labelledby="l-tasksOn"></button>
         </div>
       </div>
@@ -539,7 +540,7 @@
           <button class="switch" id="capEnabled" role="switch" aria-checked="false" aria-labelledby="capLabel"></button>
         </div>
       </div>
-      <p class="note2">在哪个软件里按都行，刘海下面出一行输入框，写完回车就收起。写上「3点」「半小时后」「明早」会自动变成到点提醒。也可以直接写在菜单栏面板的「记一件事」里，或右键菜单栏图标选「记一件事」。</p>
+      <p class="note2" data-win="在哪个软件里按都行，屏幕顶部会滑下来一行输入框，写完回车就收起。写上「3点」「半小时后」「明早」会自动变成到点提醒。也可以直接写在面板里，或右键点火苗图标选「记一件事」。">在哪个软件里按都行，刘海下面出一行输入框，写完回车就收起。写上「3点」「半小时后」「明早」会自动变成到点提醒。也可以直接写在菜单栏面板的「记一件事」里，或右键菜单栏图标选「记一件事」。</p>
 
       <h2>提醒</h2>
       <div class="card" data-needs="tasks">
@@ -555,7 +556,7 @@
         </div>
         <div id="taskSoundRow"></div>
         <div class="row" style="border-top:1px solid var(--line)">
-          <div class="text"><div class="title" id="l-taskNotify">同时发系统通知</div><div class="sub">刘海关着时总会发通知</div></div>
+          <div class="text"><div class="title" id="l-taskNotify">同时发系统通知</div><div class="sub" data-win="顶部卡片关着时，会改发系统通知">刘海关着时总会发通知</div></div>
           <button class="switch" data-key="taskNotify" role="switch" aria-labelledby="l-taskNotify"></button>
         </div>
       </div>
@@ -597,7 +598,7 @@
           <button data-theme-pick="dark" role="radio">深色</button>
           <button data-theme-pick="light" role="radio">浅色</button>
         </div>
-        <div class="sub" style="margin-top:8px;color:var(--ink-3);font-size:12px">菜单栏面板和设置窗口的颜色。刘海始终是黑色。</div>
+        <div class="sub" style="margin-top:8px;color:var(--ink-3);font-size:12px" data-win="面板和设置窗口的颜色。顶部卡片始终是黑色。">菜单栏面板和设置窗口的颜色。刘海始终是黑色。</div>
       </div>
       <h2>快捷键</h2>
       <div class="card">
@@ -608,18 +609,18 @@
           <button class="switch" id="hkEnabled" role="switch" aria-checked="false" aria-labelledby="hkLabel"></button>
         </div>
       </div>
-      <div class="sub" style="margin:6px 4px 0;color:var(--ink-3);font-size:12px">点「录制」后按下想用的组合键（要带 ⌘、⌥ 或 ⌃），按 Esc 取消。打开开关后在任何软件里都能用，同时会占用其他软件里相同的快捷键。</div>
-      <h2>菜单栏显示额度</h2>
+      <div class="sub" style="margin:6px 4px 0;color:var(--ink-3);font-size:12px" data-win="点「录制」后按下想用的组合键（要带 Ctrl 或 Alt），按 Esc 取消。打开开关后在任何软件里都能用，其他软件里相同的快捷键会失效。">点「录制」后按下想用的组合键（要带 ⌘、⌥ 或 ⌃），按 Esc 取消。打开开关后在任何软件里都能用，同时会占用其他软件里相同的快捷键。</div>
+      <h2 data-win="面板里显示的额度">菜单栏显示额度</h2>
       <div class="card" id="quotaSwitches"></div>
       <h2>启动与日志</h2>
       <div class="card">
         <div class="row">
-          <div class="text"><div class="title" id="loginLabel">登录时自动打开</div><div class="sub" id="loginSub">开机后 Fire Ring 自己出现在菜单栏</div></div>
+          <div class="text"><div class="title" id="loginLabel">登录时自动打开</div><div class="sub" id="loginSub" data-win="开机后自动启动，待在任务栏右下角">开机后 Fire Ring 自己出现在菜单栏</div></div>
           <button class="switch" id="loginItem" role="switch" aria-checked="false" aria-labelledby="loginLabel"></button>
         </div>
         <div class="row">
           <div class="text"><div class="title">运行日志</div><div class="sub">排查问题时用，只记录状态变化，不含对话内容</div></div>
-          <button class="btn small" id="revealLogs">在访达中显示</button>
+          <button class="btn small" id="revealLogs" data-win="打开所在位置">在访达中显示</button>
         </div>
       </div>
       <h2>帮助</h2>
@@ -636,7 +637,7 @@
       <h2>重置与退出</h2>
       <div class="card">
         <div class="row">
-          <div class="text"><div class="title">重置设置</div><div class="sub" id="resetSub">外观、刘海、提醒、手上的事和菜单栏额度恢复默认。已连接的工具、网络线路、DeepSeek Key 和记下的事不变</div></div>
+          <div class="text"><div class="title">重置设置</div><div class="sub" id="resetSub" data-win="外观、顶部卡片、提醒、手上的事和额度显示恢复默认。已连接的工具、网络线路、DeepSeek Key 和记下的事不变">外观、刘海、提醒、手上的事和菜单栏额度恢复默认。已连接的工具、网络线路、DeepSeek Key 和记下的事不变</div></div>
           <div class="actions" id="resetBtns"><button class="btn small danger" data-reset="ask">重置</button></div>
         </div>
         <div class="row">
@@ -664,7 +665,7 @@
       <h2>设置</h2>
       <div class="card">
         <div class="row">
-          <div class="text"><div class="title" id="autoLabel">自动检查更新</div><div class="sub">每 6 小时看一次，有新版本时在菜单栏面板提示</div></div>
+          <div class="text"><div class="title" id="autoLabel">自动检查更新</div><div class="sub" data-win="每 6 小时看一次，有新版本时在面板里提示">每 6 小时看一次，有新版本时在菜单栏面板提示</div></div>
           <button class="switch" id="autoCheck" role="switch" aria-checked="true" aria-labelledby="autoLabel"></button>
         </div>
         <div class="row">
@@ -678,42 +679,42 @@
     <section class="pane" id="pane-guide">
       <h1>使用教程</h1>
       <div class="seg guideTabs" id="guideTabs" role="tablist" aria-label="教程步骤"><i></i>
-        <button role="tab" data-step="0">刘海</button>
+        <button role="tab" data-step="0" data-win="顶部卡片">刘海</button>
         <button role="tab" data-step="1">面板</button>
         <button role="tab" data-step="2">提醒</button>
         <button role="tab" data-step="3">手上的事</button>
         <button role="tab" data-step="4">额度</button>
         <button role="tab" data-step="5">连接</button>
       </div>
-      <div class="step" role="tabpanel" aria-label="刘海">
+      <div class="step" role="tabpanel">
         <div class="scene" aria-hidden="true"><div class="sNotch"><div class="sRow"><svg width="16" height="16" viewBox="0 0 24 24"><use href="#flame" fill="#ff5a36"/></svg>等你<span>在问你，或等你批准</span></div><div class="sRow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5fe3a1" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>完成<span>这一轮做完了</span></div><div class="sRow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#7ea6ff" stroke-width="2.2" stroke-linejoin="round"><use href="#flame"/></svg>在跑<span>正在执行</span></div><div class="sRow"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b9bec9" stroke-width="3" stroke-linecap="round"><path d="M8.5 6v12M15.5 6v12"/></svg>待续<span>额度用尽或出错，停在半路</span></div></div></div>
-        <h3>任务的状态，都在刘海上</h3>
+        <h3 data-win="任务的状态，都在屏幕顶部">任务的状态，都在刘海上</h3>
         <ul class="points">
-          <li>鼠标移到刘海上，会<b>展开全部任务</b>；点一下，回到那个对话。</li>
-          <li>在原来的软件里看过的「完成」会自动清掉，也可以点「全部清除」。</li>
-          <li>没有刘海的屏幕，显示在屏幕顶部正中间。</li>
+          <li data-win="鼠标移到<b>主屏幕顶部正中间</b>停一下，会<b>展开全部任务</b>；点一下，回到那个对话。">鼠标移到刘海上，会<b>展开全部任务</b>；点一下，回到那个对话。</li>
+          <li>「完成」在原来的软件里看过就自动清掉，也可以点「全部清除」；「等你」点进去看不算回答，会留到你回复、归档或自己点 × 清掉，最多 8 天。</li>
+          <li data-win="平时顶部什么都不显示；那里有会议控制条或任务栏时，移上去也不展开。任务完成或在等你时，卡片会自己滑下来，几秒后收起。">没有刘海的屏幕，显示在屏幕顶部正中间。</li>
         </ul>
         <div class="stepActs">
-          <button class="btn" id="guidePop">让刘海弹一下</button><div class="tryLog" id="guidePopLog"></div>
+          <button class="btn" id="guidePop" data-win="弹一张卡片看看">让刘海弹一下</button><div class="tryLog" id="guidePopLog"></div>
         </div>
       </div>
-      <div class="step" role="tabpanel" aria-label="面板">
+      <div class="step" role="tabpanel">
         <div class="scene" aria-hidden="true"><div class="sBar"><span class="here"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#logo"/></svg></span><span>周二 15:04</span></div><div class="sPanel"><div class="sTabs"><div class="on"><b>1</b>等你</div><div><b>2</b>在跑</div><div><b>3</b>完成</div></div><div class="sItem"><svg width="14" height="14" viewBox="0 0 24 24"><use href="#flame" fill="var(--waiting)"/></svg>要不要删除旧的构建目录？</div><div class="sMeter">5 小时<i style="--left:64%"></i><span>剩 <b>64%</b> · 18:06 重置</span></div></div></div>
-        <h3>点菜单栏的火苗，打开面板</h3>
+        <h3 data-win="点右下角的火苗图标，打开面板">点菜单栏的火苗，打开面板</h3>
         <ul class="points">
-          <li>任务按状态分开放，点一下回到那个对话。</li>
+          <li>任务按状态分开放，点一下回到那个对话；Antigravity 和 Grok 桌面版是打开 App，再自己点进去。</li>
           <li><b>剩余额度</b>也在这里，点「自定义」选要看哪些。</li>
-          <li><b>右键</b>点火苗，可以暂停提醒、记一件事、打开设置。</li>
+          <li data-win="嫌吵就点面板底部的<b>喇叭</b>静音。<b>右键</b>点火苗图标，可以暂停提醒、记一件事。没看到它？点任务栏右下角的小箭头 ^ 找找；想让它一直显示，去 Windows「设置 → 个性化 → 任务栏」里打开 Fire Ring。">嫌吵就点面板底部的<b>喇叭</b>静音。<b>右键</b>点火苗，可以暂停提醒、记一件事、打开设置。</li>
         </ul>
         <div class="stepActs">
           <button class="btn" id="guidePanel">打开面板</button>
         </div>
       </div>
-      <div class="step" role="tabpanel" aria-label="提醒">
+      <div class="step" role="tabpanel">
         <div class="scene" aria-hidden="true"><div class="sNote"><svg width="28" height="28" viewBox="0 0 24 24"><use href="#logo"/></svg><div><b>Codex 在等你</b>要不要删除旧的构建目录？</div><span class="when">现在</span></div><div class="sNote later"><svg width="28" height="28" viewBox="0 0 24 24"><use href="#logo"/></svg><div><b>Codex 还在等你</b>要不要删除旧的构建目录？</div><span class="when">10 分钟后</span></div></div>
         <h3>不用一直盯着，有事会叫你</h3>
         <ul class="points">
-          <li>等你或完成时，<b>刘海会弹出来，响一声</b>；等你时默认还会发系统通知。</li>
+          <li data-win="任务完成或在等你时，<b>顶部弹出卡片，响一声</b>；等你时默认还会发系统通知。">等你或完成时，<b>刘海会弹出来，响一声</b>；等你时默认还会发系统通知。</li>
           <li>一直没处理，默认 10 分钟后再提醒，最多 3 次。</li>
           <li>声音、通知和间隔，都在左边的「提醒」里改。</li>
         </ul>
@@ -725,7 +726,7 @@
           <div class="tryLog" data-trylog></div>
         </div>
       </div>
-      <div class="step" role="tabpanel" aria-label="手上的事">
+      <div class="step" role="tabpanel">
         <div class="scene" aria-hidden="true"><div class="sNotch"><div class="sField"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ff8a2b" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>3点前把报价单发给客户</div><div class="sHint"><span class="when">15:00 提醒你</span><span>回车记下</span></div></div></div>
         <h3>想到什么，随手记下</h3>
         <ul class="points">
@@ -737,7 +738,7 @@
           <button class="btn" data-go="tasks">去录快捷键</button>
         </div>
       </div>
-      <div class="step" role="tabpanel" aria-label="额度">
+      <div class="step" role="tabpanel">
         <div class="scene" aria-hidden="true"><div class="sQuota"><div class="sName">Codex<span>额度用尽，今天 20:12 重置</span></div><div class="sMeter">5 小时<i style="--left:0%"></i><span>剩 <b>0%</b> · 今天 20:12</span></div><div class="sMeter">每周<i style="--left:78%"></i><span>剩 <b>78%</b> · 周六 21:53</span></div><div class="sName">Antigravity</div><div class="sMeter">5 小时<i style="--left:46%"></i><span>剩 <b>46%</b> · 今天 18:06</span></div><div class="sMeter">每周<i style="--left:62%"></i><span>剩 <b>62%</b> · 周日 15:44</span></div></div></div>
         <h3>还剩多少、几点重置，一眼看到</h3>
         <ul class="points">
@@ -749,13 +750,13 @@
           <button class="btn" data-go="general">选要显示的额度</button>
         </div>
       </div>
-      <div class="step" role="tabpanel" aria-label="连接">
+      <div class="step" role="tabpanel">
         <div class="scene" aria-hidden="true"><div class="sTools" id="guideTools"></div></div>
         <h3>最后，连上你在用的工具</h3>
         <ul class="points">
           <li>用哪个连哪个。没连接的不读取，也不显示。</li>
-          <li>任务只从这台 Mac 上的记录里读，<b>不上传对话内容</b>。</li>
-          <li>连好后，任务就会出现在刘海上。DeepSeek Harness 连完要把它重启一次。</li>
+          <li data-win="任务只从这台电脑上的记录里读，<b>不上传对话内容</b>。">任务只从这台 Mac 上的记录里读，<b>不上传对话内容</b>。</li>
+          <li data-win="连好后，有任务完成或在等你，顶部就会弹出卡片。DeepSeek Harness 连完要把它重启一次。">连好后，任务就会出现在刘海上。DeepSeek Harness 连完要把它重启一次。</li>
         </ul>
       </div>
       <div class="guideFoot">
@@ -778,7 +779,7 @@
         任务标题和状态只在本机读取，只在本机显示。DeepSeek 余额用你自己的 API Key 向 DeepSeek 查询；更新检查只访问 GitHub。Key 和凭据不会写进日志。
       </div>
       <h2>第三方组件</h2>
-      <div class="card" style="padding:12px 14px;color:var(--ink-2);font-size:12px;line-height:18px">
+      <div class="card" style="padding:12px 14px;color:var(--ink-2);font-size:12px;line-height:18px" data-win="Node.js、Electron、Koffi（MIT License）· Urbanist 字体（SIL Open Font License 1.1）。许可全文见安装文件夹里的 LICENSES.md、LICENSES-WINDOWS.md、LICENSE.electron.txt 和 LICENSES.chromium.html。">
         Node.js（MIT License）· Urbanist 字体（SIL Open Font License 1.1）。许可全文见 App 内的 LICENSES.md。
       </div>
     </section>
@@ -790,12 +791,23 @@
   const ENDPOINT = 'http://127.0.0.1:47821';
   const $ = (id) => document.getElementById(id);
   const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const api = (path, options = {}) => fetch(ENDPOINT + path, {
+  // Mac 外壳给的是空令牌：自己的后台没在跑，端口上可能是别的程序，什么都不发。
+  const api = (path, options = {}) => (window.__BRIDGE_TOKEN__ === '' ? Promise.reject(new Error('后台没在运行')) : fetch(ENDPOINT + path, {
     cache: 'no-store', ...options, headers: { 'X-Bridge-Token': window.__BRIDGE_TOKEN__ || '' },
-  });
+  }));
   const post = (path) => api(path, { method: 'POST' });
   const send = (p) => window.webkit?.messageHandlers?.prefs?.postMessage(p);
   const native = window.__NATIVE__ || {};
+  // Windows 版的说法写在元素的 data-win 里，data-mac 是只有 Mac 版才有的整块；脚本里的句子用 say(Mac, Windows)。
+  const WINDOWS = window.__WINDOWS__ === true;
+  const say = (mac, windows) => (WINDOWS ? windows : mac);
+  if (WINDOWS) {
+    document.querySelectorAll('[data-win]').forEach((el) => { el.innerHTML = el.dataset.win; });
+    document.querySelectorAll('[data-mac]').forEach((el) => { el.style.display = 'none'; });
+  }
+  const RESET_SUB = $('resetSub').textContent;
+  const LOGIN_SUB = $('loginSub').textContent;
+  const REVEAL = $('revealLogs').textContent;
   let info = null;
   let pane = 'connect';
 
@@ -831,16 +843,17 @@
     codex: '显示 Codex 的任务和额度',
     dsh: '显示 DeepSeek Harness 的任务和等你回答的问题，点一下回到对话',
     antigravity: '显示 Antigravity 的任务和额度',
-    cursor: '显示 Cursor 的任务；断开时还原 Cursor 的设置',
-    grok: '显示 Grok（桌面版和命令行）的任务和额度；断开时删掉添加的设置',
+    cursor: say('显示 Grok Build 桌面版（原 Cursor）的任务；断开时还原它的设置', '显示 Grok Build 桌面版（原 Cursor）的任务，等你批准时不会提醒；断开时还原它的设置'),
+    grok: '显示 Grok 桌面版和 grok 命令行的任务和额度；断开时删掉添加的设置',
   };
+  const HERE = say('这台 Mac', '这台电脑');
   const MISSING = {
-    claude: '这台 Mac 上还没有 Claude Code 的使用记录，用过一次后就能连接',
-    codex: '这台 Mac 上还没有 Codex 的使用记录，用过一次后就能连接',
-    dsh: '这台 Mac 上没找到 DeepSeek Harness',
-    antigravity: '这台 Mac 上没找到 Antigravity',
-    cursor: '这台 Mac 上没找到 Cursor',
-    grok: '这台 Mac 上没找到 Grok',
+    claude: HERE + '上还没有 Claude Code 的使用记录，用过一次后就能连接',
+    codex: HERE + '上还没有 Codex 的使用记录，用过一次后就能连接',
+    dsh: HERE + '上没找到 DeepSeek Harness',
+    antigravity: HERE + '上没找到 Antigravity',
+    cursor: HERE + '上没找到 Grok Build（原 Cursor）',
+    grok: HERE + '上没找到 Grok 桌面版或 grok 命令行',
   };
   function toolRow(t) {
     let sub;
@@ -866,7 +879,7 @@
         codex: '已安装。连接后显示它的任务和额度',
         dsh: '已安装。连接时会装一个小插件，重启 DeepSeek Harness 后生效',
         antigravity: '已安装。连接后显示它的任务和剩余额度，不改动它的设置',
-        cursor: '已安装。连接时会在 Cursor 的设置里加几行（原有设置保留，断开时还原）',
+        cursor: '已安装（原 Cursor）。连接时会在它的设置里加几行（原有设置保留，断开时还原）',
         grok: '已安装。连接时会给 Grok 加一个设置文件（断开时删掉）',
       }[t.id];
       right = pill('off', '未连接') + ' <button class="btn small primary" data-provider="' + t.id + '" data-on="1">连接</button>';
@@ -916,7 +929,7 @@
       if (card.dataset.mode === 'form') return;   // keep what is being typed
       card.dataset.mode = 'form';
       card.innerHTML =
-        '<div class="sub" style="color:var(--ink-2);font-size:12px;line-height:18px">填入你自己的 DeepSeek API Key，Fire Ring 就能用 DeepSeek 官方接口查询账户余额，显示在菜单栏里。</div>' +
+        '<div class="sub" style="color:var(--ink-2);font-size:12px;line-height:18px">填入你自己的 DeepSeek API Key，Fire Ring 就能用 DeepSeek 官方接口查询账户余额，' + say('显示在菜单栏里。', '显示在面板里。') + '</div>' +
         '<ol class="steps">' +
           '<li><a id="dsCreate">打开 DeepSeek 开放平台</a>，用和 DeepSeek Harness <b>同一个账号</b>登录</li>' +
           '<li>在左侧菜单进入「API keys」，点「创建 API key」，名字随便填，比如 Fire Ring</li>' +
@@ -925,7 +938,7 @@
         '</ol>' +
         '<div class="field"><input type="password" id="dsKey" placeholder="粘贴 sk- 开头的 API Key" spellcheck="false" autocomplete="off" aria-label="DeepSeek API Key">' +
         '<button class="btn primary" id="dsSave">保存</button></div><div class="err" id="dsErr"></div>' +
-        '<div class="fine">Key 只存在这台 Mac 的钥匙串里，只用来查询余额（每 10 分钟一次），不会显示、不会写进日志。不想用了可以在这里删除，也可以在 DeepSeek 开放平台把这个 Key 作废。</div>';
+        '<div class="fine">' + say('Key 只存在这台 Mac 的钥匙串里，', 'Key 加密后只存在这台电脑上，换个 Windows 账户也读不出来。') + '只用来查询余额（每 10 分钟一次），不会显示、不会写进日志。不想用了可以在这里删除，也可以在 DeepSeek 开放平台把这个 Key 作废。</div>';
       return;
     }
     card.dataset.mode = 'saved';
@@ -934,7 +947,7 @@
     const text = d.state === 'bad_key' ? 'DeepSeek 不接受这个 Key，请删除后重新填写'
       : main ? '余额 ' + money(main.currency, main.total) + (d.available === false ? '（余额不足，无法调用）' : '') + (d.stale ? '（旧数据）' : '')
         : d.state === 'egress_down' ? '连不上 DeepSeek' + (d.detail ? '：' + d.detail : '')
-          : d.state === 'offline' ? '断网模式下不查询' : '在菜单栏打开 DeepSeek 额度后，每 10 分钟查一次';
+          : d.state === 'offline' ? '断网模式下不查询' : say('在菜单栏打开 DeepSeek 额度后，每 10 分钟查一次', '在面板里打开 DeepSeek 额度后，每 10 分钟查一次');
     card.innerHTML = '<div style="display:flex;align-items:center;gap:10px"><div class="text" style="flex:1"><div class="title" style="font-size:14px">API Key 已保存</div>' +
       '<div class="sub" style="color:var(--ink-2);font-size:12px">' + esc(text) + '</div></div>' + pill(kind, label) + '</div>' +
       '<div class="actions" style="margin-top:12px">' + (dsConfirm === 'busy' ? '<button class="btn small" disabled>正在删除…</button>' : dsConfirm
@@ -1087,12 +1100,12 @@
     ['codex', 'Codex', '5 小时和每周的剩余额度，以及重置时间'],
     ['dsh', 'DeepSeek', '账户余额，每 10 分钟查一次（需要先在「连接」里填 API Key）'],
     ['antigravity', 'Antigravity', '5 小时和每周剩余额度，由 Antigravity 命令行查询'],
-    ['cursor', 'Cursor', '当前套餐和近期会话数'],
+    ['cursor', 'Grok Build', '当前套餐和近期会话数'],
     ['grok', 'Grok', 'SuperGrok 本期剩余额度和本机用量'],
   ];
   function renderQuotaSwitches() {
     const shown = info.config.quota || {};
-    $('quotaSwitches').innerHTML = QUOTA_ROWS.map(([id, name, sub]) => {
+    $('quotaSwitches').innerHTML = QUOTA_ROWS.filter(([id]) => info.tools.some((t) => t.id === id)).map(([id, name, sub]) => {
       const tool = info.tools.find((t) => t.id === id);
       const connected = Boolean(tool && tool.connected);
       return '<div class="row"><div class="text"><div class="title" id="q-' + id + '">' + esc(name) + '</div><div class="sub">' +
@@ -1120,7 +1133,7 @@
     $('loginItem').setAttribute('aria-checked', String(Boolean(state.loginItem)));
     $('loginSub').innerHTML = state.loginItemNeedsApproval
       ? '需要在系统设置里允许。<a id="openLoginSettings">打开「登录项」</a>'
-      : state.error ? esc('没能设置：' + state.error) : '开机后 Fire Ring 自己出现在菜单栏';
+      : state.error ? esc('没能设置：' + state.error) : esc(LOGIN_SUB);
   }
   renderLogin(native);
   // Global shortcuts: recorded natively (so ⌘ combinations reach them), shown here.
@@ -1132,7 +1145,7 @@
     prefs: { record: 'hkRecord', clear: 'hkClear', enabled: 'hkEnabled', sub: 'hk-sub', label: () => hkState.prefs, on: () => hkState.enabled,
       what: '打开设置', unset: '还没设置快捷键' },
     capture: { record: 'capRecord', clear: 'capClear', enabled: 'capEnabled', sub: 'cap-sub', label: () => hkState.capture, on: () => hkState.captureEnabled,
-      what: '记一件事', unset: '还没设置。点「录制」，按下想用的组合键（要带 ⌘、⌥ 或 ⌃）' },
+      what: '记一件事', unset: say('还没设置。点「录制」，按下想用的组合键（要带 ⌘、⌥ 或 ⌃）', '还没设置。点「录制」，按下想用的组合键（要带 Ctrl 或 Alt）') },
   };
   function renderHotKeys() {
     for (const [slot, h] of Object.entries(HK)) {
@@ -1231,7 +1244,7 @@
     }
     if (u.phase === 'available' && (!u.latest.zip || !u.latest.sha256Url)) {
       action.disabled = true;
-      $('updErr').textContent = '这个版本没有适合' + (u.arch === 'x86_64' ? ' Intel 芯片' : ' Apple 芯片') + '的安装包，请到发布页手动下载';
+      $('updErr').textContent = say('这个版本没有适合' + (u.arch === 'x86_64' ? ' Intel 芯片' : ' Apple 芯片') + '的安装包，请到发布页手动下载', '这个版本的安装包还没传完，过一会儿再检查更新');
     }
     $('updNotes').hidden = !(latest && u.latest.notes && u.phase !== 'latest');
     $('updNotes').textContent = latest ? 'v' + latest + ' 更新内容\n\n' + plainNotes(u.latest.notes) : '';
@@ -1267,12 +1280,12 @@
 
   // ── about ──────────────────────────────────────────────
   function renderAbout() {
-    $('aboutVersion').textContent = '版本 ' + info.version + ' · ' + (info.update.arch === 'arm64' ? 'Apple 芯片' : 'Intel 芯片');
+    $('aboutVersion').textContent = '版本 ' + info.version + say(' · ' + (info.update.arch === 'arm64' ? 'Apple 芯片' : 'Intel 芯片'), '');
     const rows = [
       ['App 位置', native.appPath || '—'],
-      ['系统', native.macOS || '—'],
-      ['数据目录', '~/Library/Application Support/Fire Ring'],
-      ['日志', '~/Library/Logs/Fire Ring/bridge.log'],
+      ['系统', native.system || native.macOS || '—'],
+      ['数据目录', native.dataDir || '~/Library/Application Support/Fire Ring'],
+      ['日志', native.logFile || '~/Library/Logs/Fire Ring/bridge.log'],
     ];
     $('aboutKv').innerHTML = rows.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('');
   }
@@ -1374,11 +1387,14 @@
     ['mac-Pop', '砰', '轻轻一声，像气泡破了'], ['mac-Tink', '叮', '很轻很短的一声叮'], ['mac-Purr', '呼噜', '低低的呼噜声'],
     ['mac-Submarine', '潜水艇', '声呐一样的回响'], ['mac-Blow', '吹气', '一口气吹过'], ['mac-Bottle', '瓶子', '敲一下玻璃瓶'],
     ['mac-Frog', '青蛙', '呱的一声'], ['mac-Funk', '放克', '带点节奏的低音'], ['mac-Morse', '莫尔斯', '电报的嘀嗒声'],
-    ['mac-Sosumi', 'Sosumi', '经典的 Mac 提示音'], ['mac-Basso', '低音', '低沉的一声'],
-  ].map(([id, name, desc]) => ({ id, name, desc }));
+    ['mac-Sosumi', 'Sosumi', '经典的 Mac 提示音'], ['mac-Basso', '低音', '低沉的一声'],   // 只有 Mac
+    ['win-notify', '系统通知', 'Windows 平时的通知声'], ['win-message', '新消息', 'Windows 收到消息的声音'], ['win-calendar', '日程', 'Windows 日程提醒的声音'],
+    ['win-chimes', '风铃', '一串清脆的风铃'], ['win-chord', '和弦', '短促的一声和弦'], ['win-ding', '叮', '老 Windows 的一声叮'],
+    ['win-tada', '登场', '老 Windows 的开场音'],
+  ].map(([id, name, desc]) => ({ id, name, desc })).filter((s) => !s.id.startsWith(say('win-', 'mac-')));
   const findSound = (id) => SOUNDS.find((s) => s.id === id);
   const soundName = (id) => (id === 'none' ? '不响' : (findSound(id) || {}).name || '—');
-  const soundDesc = (id) => (id === 'none' ? '只看刘海和通知，不出声' : (findSound(id) || {}).desc || '');
+  const soundDesc = (id) => (id === 'none' ? say('只看刘海和通知，不出声', '只弹卡片、发通知，不出声') : (findSound(id) || {}).desc || '');
   const playSound = (id) => { if (id && id !== 'none') send({ kind: 'playSound', sound: id, volume: alerts.volume }); };
   const PLAY_ICON = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg>';
   const CHECK_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
@@ -1428,12 +1444,14 @@
   $('volume').addEventListener('input', () => { alerts.volume = Number($('volume').value); $('volText').textContent = alerts.volume + '%'; });
   $('volume').addEventListener('change', () => { saveAlerts({ volume: alerts.volume }); playSound(alerts.sounds.done); });
 
+  $('unmute').addEventListener('click', () => { alerts.muted = false; renderAlerts(); saveAlerts({ muted: false }); });
+
   // ── 系统通知权限（由 App 向 macOS 询问） ──
   function renderPermission() {
     const st = {
-      granted: ['ok', '已允许', '通知样式', '横幅样式、锁屏显示可以在 macOS「系统设置 → 通知」里改'],
-      denied: ['warn', '未允许', '去系统设置打开', '现在只有刘海和提示音会提醒你'],
-      unknown: ['off', '未开启', '允许通知', '第一次发通知时，macOS 会问你一次'],
+      granted: ['ok', '已允许', '通知样式', say('横幅样式、锁屏显示可以在 macOS「系统设置 → 通知」里改', '收不到通知，就去 Windows「设置 → 系统 → 通知」里打开 Fire Ring')],
+      denied: ['warn', '未允许', '去系统设置打开', say('现在只有刘海和提示音会提醒你', '现在只有卡片和提示音会提醒你')],
+      unknown: ['off', '未开启', '允许通知', say('第一次发通知时，macOS 会问你一次', '')],
     }[permission] || [];
     $('permPill').className = 'pill ' + st[0];
     $('permPill').textContent = st[1];
@@ -1448,7 +1466,7 @@
   function onPermission(value, error) {
     permission = ['granted', 'denied'].includes(value) ? value : 'unknown';
     renderPermission();
-    if (error) $('permSub').textContent = '没能向 macOS 申请通知：' + error;
+    if (error) $('permSub').textContent = say('没能向 macOS 申请通知：', '没能开启系统通知：') + error;
     if (pendingTry) { const k = pendingTry; pendingTry = null; runTry(k, true); }
   }
 
@@ -1458,10 +1476,10 @@
     done: { tool: 'claude', toolName: 'Claude Code', title: 'Claude Code 完成了', body: '重构设置窗口', plain: 'Claude Code 有 1 个任务完成了' },
   };
   function popNotch(kind) {
-    if (!notch.islandEnabled) return '<span class="no">刘海没弹：刘海提示已关</span>';
-    if (!(kind === 'wait' ? notch.peekWait : notch.autoPeek)) return '<span class="no">刘海没弹：' + (kind === 'wait' ? '等你' : '完成') + '时自动弹出已关</span>';
+    if (!notch.islandEnabled) return '<span class="no">' + say('刘海没弹：刘海提示已关', '卡片没弹：顶部卡片已关') + '</span>';
+    if (!(kind === 'wait' ? notch.peekWait : notch.autoPeek)) return '<span class="no">' + say('刘海没弹：', '卡片没弹：') + (kind === 'wait' ? '等你' : '完成') + '时自动弹出已关</span>';
     post('/demo?kind=' + kind).catch(() => {});
-    return '<span>刘海弹出 ' + notch.peekSeconds + ' 秒</span>';
+    return '<span>' + say('刘海弹出 ', '卡片弹出 ') + notch.peekSeconds + ' 秒</span>';
   }
   function runTry(kind, afterAsking) {
     if (!notch || !alerts) return;
@@ -1487,6 +1505,7 @@
     if (paused) no('没响：提醒已暂停');
     else if (toolOff) no('没响：' + t.toolName + ' 的「' + name + '」提醒已关');
     else if (snd === 'none') no('没响：' + name + '的提示音设为「不响」');
+    else if (alerts.muted) no('没响：已静音');
     else if (alerts.volume === 0) no('没响：音量是 0');
     else { sound = snd; log.push('<span>响了「' + esc(soundName(snd)) + '」</span>'); }
 
@@ -1509,7 +1528,7 @@
     if (key === pauseDrawn) return;
     pauseDrawn = key;
     const tomorrow = new Date(alerts.pausedUntil).getDate() !== new Date().getDate();
-    $('pauseSub').textContent = paused ? '已暂停，' + (tomorrow ? '明天 ' : '') + hhmm(alerts.pausedUntil) + ' 恢复' : '暂停期间不响也不发通知，刘海照常显示';
+    $('pauseSub').textContent = paused ? '已暂停，' + (tomorrow ? '明天 ' : '') + hhmm(alerts.pausedUntil) + ' 恢复' : say('暂停期间不响也不发通知，刘海照常显示', '暂停期间不响也不发通知，卡片照常弹出');
     $('pauseSub').style.color = paused ? 'var(--ember)' : '';
     $('pauseBtns').innerHTML = paused
       ? '<button class="btn small" data-pause="resume">现在恢复</button>'
@@ -1537,7 +1556,7 @@
         const chip = (k, label) => '<button class="chip ' + k + '" data-tool="' + t.id + '" data-state="' + k + '" aria-pressed="' + (t.connected && p[k]) + '"' +
           (t.connected ? '' : ' disabled') + '><i></i>' + label + '</button>';
         return '<div class="row"' + (t.connected ? '' : ' style="opacity:.45"') + '>' + toolLogo(t) + '<div class="text"><div class="title">' + esc(t.name) +
-          '</div>' + (t.connected ? '' : '<div class="sub">先在「连接」里连接</div>') + '</div><div class="chips">' + chip('wait', '等你') + chip('done', '完成') + '</div></div>';
+          '</div>' + (t.connected ? '' : '<div class="sub">先在「连接」里连接</div>') + '</div><div class="chips">' + (WINDOWS && t.id === 'cursor' ? '' : chip('wait', '等你')) + chip('done', '完成') + '</div></div>';
       }).join('');
     }
     const connected = (id) => Boolean(info.tools.find((t) => t.id === id)?.connected);
@@ -1573,6 +1592,9 @@
     if (!ready() || !info) return;
     renderSounds();
     if (document.activeElement !== $('volume')) { $('volume').value = alerts.volume; $('volText').textContent = alerts.volume + '%'; }
+    $('volSub').textContent = alerts.muted ? say('已静音，刘海和通知照常', '已静音，卡片和通知照常') : '只影响 Fire Ring 的提示音';
+    $('volSub').style.color = alerts.muted ? 'var(--ember)' : '';
+    $('unmute').hidden = !alerts.muted;
     if (document.activeElement !== $('dsLow')) $('dsLow').value = alerts.dsLow.amount;
     renderPause();
     renderPerTool();
@@ -1589,6 +1611,7 @@
   const guideTabs = [...document.querySelectorAll('#guideTabs [data-step]')];
   const guideSteps = [...document.querySelectorAll('#pane-guide .step')];
   let guideAt = 0;
+  guideSteps.forEach((s, i) => s.setAttribute('aria-label', guideTabs[i].textContent));
   function guideStep(next) {
     guideAt = Math.max(0, Math.min(guideSteps.length - 1, next));
     $('guideTabs').style.setProperty('--at', guideAt);
@@ -1628,7 +1651,7 @@
       const r = await api('/diagnostics');
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const text = await r.text();
-      const extra = '\n## 本机\nApp 位置：' + (native.appPath || '—') + '\n系统：' + (native.macOS || '—') + '\n通知权限：' + permission + '\n';
+      const extra = '\n## 本机\nApp 位置：' + (native.appPath || '—') + '\n系统：' + (native.system || native.macOS || '—') + '\n通知权限：' + permission + '\n';
       send({ kind: 'saveDiagnostics', text: text + extra });
     } catch (error) {
       $('diagSub').textContent = '没能导出：' + error.message;
@@ -1638,12 +1661,11 @@
   function onDiagnostics(msg) {
     $('exportDiag').disabled = false;
     if (msg.diagError) { $('diagSub').textContent = '没能保存：' + msg.diagError; return; }
-    $('diagSub').innerHTML = '已存到「下载」：' + esc(msg.diagName) + ' <a id="revealDiag">在访达中显示</a>';
+    $('diagSub').innerHTML = '已存到「下载」：' + esc(msg.diagName) + ' <a id="revealDiag">' + REVEAL + '</a>';
     $('diagSub').dataset.path = msg.diagPath;
   }
   document.addEventListener('click', (e) => { if (e.target.id === 'revealDiag') send({ kind: 'revealFile', path: $('diagSub').dataset.path }); });
 
-  const RESET_SUB = '外观、刘海、提醒、手上的事和菜单栏额度恢复默认。已连接的工具、网络线路、DeepSeek Key 和记下的事不变';
   $('resetBtns').addEventListener('click', async (e) => {
     const step = e.target.closest('[data-reset]')?.dataset.reset;
     if (!step) return;

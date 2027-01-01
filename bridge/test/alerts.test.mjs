@@ -57,6 +57,22 @@ test('一直没处理时按间隔再次提醒，最多 3 次', () => {
   assert.equal(kinds(a).filter((k) => k === 'remind').length, MAX_REMINDERS);
 });
 
+// 「等你」能留 8 天。每次打开 Fire Ring 都从头催的话，升级或重开后几天前的旧问题会一起连响三轮。
+test('重开以后，早就在等的问题不从头再催一遍', () => {
+  const { a, now, tick } = setup({ remind: 5 });
+  const asked = now();
+  const waits = (id, before) => s(id, 'waiting', { askedAt: asked - before });
+  const list = [waits('三天前', 3 * 24 * 60 * 60_000), waits('七分钟前', 7 * 60_000), waits('刚才', 0)];
+  a.observe(list);
+  for (let i = 0; i < 10; i++) { tick(5 * 60_000); a.observe(list); }
+  const reminded = (id) => a.latest().events.filter((e) => e.kind === 'remind' && e.session === id).length;
+  assert.deepEqual(['三天前', '七分钟前', '刚才'].map(reminded), [0, MAX_REMINDERS - 1, MAX_REMINDERS]);
+  // 从归档里恢复的旧问题也一样
+  const back = waits('恢复的', 24 * 60 * 60_000);
+  for (let i = 0; i < 5; i++) { a.observe([...list, back]); tick(5 * 60_000); }
+  assert.equal(reminded('恢复的'), 0);
+});
+
 test('「不再提醒」时不重复提醒', () => {
   const { a, tick } = setup({ remind: 0 });
   a.observe([s('a', 'running')]);
@@ -127,6 +143,19 @@ test('DeepSeek 余额低于设定金额时提醒一次', () => {
   tick(61_000); a.observe([]);
   assert.deepEqual(kinds(a), ['quota']);
   assert.equal(a.latest().events[0].title, 'DeepSeek 余额只剩 ¥8.50');
+});
+
+test('静音只关声音：通知照发，音量还记着；没有通知的那条就不用发了', () => {
+  const { a, cfg } = setup({ muted: true, notify: { wait: true, done: false } });
+  a.observe([s('a', 'running'), s('b', 'running')]);
+  a.observe([s('a', 'waiting'), s('b', 'finished')]);
+  assert.deepEqual(a.latest().events.map((e) => [e.kind, e.sound, e.notify]), [['wait', 'none', true]]);
+  assert.equal(cfg.alerts.volume, 60);
+  cfg.alerts.muted = false;
+  a.observe([s('b', 'running')]);
+  a.observe([s('b', 'finished')]);
+  assert.equal(a.latest().events.at(-1).sound, 'fr-arp');
+  assert.equal(normalizeAlerts().muted, false);
 });
 
 test('设置里的值会被校正', () => {

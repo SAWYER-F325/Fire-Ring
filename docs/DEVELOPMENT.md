@@ -24,7 +24,7 @@ App 启动时用自带的 Node 运行 `bridge/src/main.mjs`，后台停了会自
 
 - macOS 14 或更新
 - Xcode 或命令行工具（`xcode-select --install`）
-- Node 22.5 或更新
+- Node 22.13 或更新
 
 ## 测试
 

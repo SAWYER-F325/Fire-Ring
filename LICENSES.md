@@ -7,7 +7,7 @@ Fire Ring 的安装包里附带以下第三方组件。
 App 内置一份 Node.js 运行时（`Contents/Resources/runtime/node`），用来运行后台服务。
 
 - 许可：MIT License 及其附带组件各自的许可
-- 全文：安装包内的 `Contents/Resources/runtime/LICENSE`，或 <https://github.com/nodejs/node/blob/main/LICENSE>
+- 全文：安装包内 `runtime` 文件夹里的 `LICENSE`，或 <https://github.com/nodejs/node/blob/main/LICENSE>
 
 ## Urbanist 字体
 
@@ -108,4 +108,4 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## 各工具的图标
 
-刘海里每条任务前的小图标（`logos/`）是 Claude、Codex、DeepSeek、Antigravity、Kimi、Cursor、Grok 各自的 logo，版权和商标归各自公司所有。Fire Ring 只用它们标明任务来自哪个软件，不代表与这些公司有任何合作或认可关系。
+刘海里每条任务前的小图标（`logos/`）是 Claude、Codex、DeepSeek、Antigravity、Kimi、Grok Build（原 Cursor）、Grok 各自的 logo，版权和商标归各自公司所有。Fire Ring 只用它们标明任务来自哪个软件，不代表与这些公司有任何合作或认可关系。

@@ -4,7 +4,7 @@
 // The route comes from config.json, never from environment variables:
 //   custom   tunnel through the configured HTTP proxy, and only through it; if
 //            it is down the request fails, with no fallback anywhere else
-//   system   the HTTPS proxy in macOS network settings, if one is switched on;
+//   system   the HTTPS proxy in the system's network settings, if one is switched on;
 //            otherwise a direct connection
 //   direct   a direct connection
 //   off      nothing at all: every request fails before a socket is opened
@@ -12,8 +12,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import path from 'node:path';
 import tls from 'node:tls';
 import { readConfig, validProxyUrl } from './config.mjs';
+import { WINDOWS } from './platform.mjs';
 
 const TIMEOUT_MS = 10_000;
 const SYSTEM_PROXY_TTL_MS = 30_000;
@@ -22,16 +24,53 @@ export class EgressError extends Error {}
 
 let systemProxyCache = { at: 0, value: null };
 
-/** The HTTPS proxy macOS is set to use, or null. */
+const BY_SCRIPT = { error: '系统用的是自动代理脚本，Fire Ring 用不了它，请在「网络」里填 HTTP 代理地址' };
+const INTERNET_SETTINGS = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
+
+/**
+ * The HTTPS proxy in `reg query` output for Windows' Internet Settings, or null
+ * when there is none: switched off, empty, or a list that leaves HTTPS out, which
+ * Windows itself then sends directly. ProxyServer is either host:port for everything or
+ * such a list (http=host:port;https=host:port). A proxy that is switched on but
+ * is of a kind we cannot use, a script above all, gives an error, never a direct connection.
+ */
+export function proxyFromRegistry(text) {
+  const field = (name) => (text.match(new RegExp('^[ \\t]*' + name + '[ \\t]+REG_\\w+[ \\t]+(\\S.*?)[ \\t\\r]*$', 'mi')) || [])[1];
+  const none = field('AutoConfigURL') ? BY_SCRIPT : null;
+  if (Number(field('ProxyEnable')) !== 1) return none;
+  const entries = (field('ProxyServer') || '').split(';').map((entry) => entry.trim()).filter(Boolean);
+  const chosen = entries.find((entry) => /^https=/i.test(entry)) || entries.find((entry) => !entry.includes('='));
+  if (!chosen && !entries.some((entry) => /^socks=/i.test(entry))) return none;
+  const found = (chosen || '').replace(/^https=/i, '').match(/^(?:http:\/\/)?([^\s/:@]+):(\d{1,5})\/?$/i);
+  return found ? { host: found[1], port: Number(found[2]) } : { error: '系统代理的类型不支持，请在「网络」里填 HTTP 代理地址' };
+}
+
+/** The same in what macOS' `scutil --proxy` prints. */
+export function proxyFromScutil(text) {
+  const field = (name) => (text.match(new RegExp('\\b' + name + '\\s*:\\s*(\\S+)')) || [])[1];
+  if (field('HTTPSEnable') === '1' && field('HTTPSProxy') && Number(field('HTTPSPort'))) {
+    return { host: field('HTTPSProxy'), port: Number(field('HTTPSPort')) };
+  }
+  return field('ProxyAutoConfigEnable') === '1' ? BY_SCRIPT : null;
+}
+
+function windowsProxy() {
+  const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
+  try {
+    return proxyFromRegistry(execFileSync(reg, ['query', INTERNET_SETTINGS], { encoding: 'utf8', timeout: 3000, windowsHide: true }));
+  } catch {
+    // Someone behind a proxy must not go out directly just because it could not be read.
+    return { error: '读不出系统代理设置' };
+  }
+}
+
+/** The HTTPS proxy the system is set to use, or null. */
 function systemProxy(now = Date.now()) {
   if (now - systemProxyCache.at < SYSTEM_PROXY_TTL_MS) return systemProxyCache.value;
   let value = null;
-  try {
-    const out = execFileSync('/usr/sbin/scutil', ['--proxy'], { encoding: 'utf8', timeout: 3000 });
-    const field = (name) => (out.match(new RegExp('\\b' + name + '\\s*:\\s*(\\S+)')) || [])[1];
-    if (field('HTTPSEnable') === '1' && field('HTTPSProxy') && Number(field('HTTPSPort'))) {
-      value = { host: field('HTTPSProxy'), port: Number(field('HTTPSPort')) };
-    }
+  if (WINDOWS) value = windowsProxy();
+  else try {
+    value = proxyFromScutil(execFileSync('/usr/sbin/scutil', ['--proxy'], { encoding: 'utf8', timeout: 3000 }));
   } catch {
     /* no scutil answer: treat as no proxy */
   }
@@ -51,6 +90,7 @@ export function currentRoute() {
     return { proxy: target, label: target.host + ':' + target.port };
   }
   const found = systemProxy();
+  if (found?.error) return { proxy: null, label: '系统代理', error: found.error };
   return found
     ? { proxy: found, label: '系统代理 ' + found.host + ':' + found.port }
     : { proxy: null, label: '系统设置未开代理，直连' };

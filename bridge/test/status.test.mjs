@@ -137,10 +137,13 @@ test('claude: desktop sessions focus the app, titles prefer custom-title', () =>
 });
 
 test('claude: cli sessions quote the folder for the shell', () => {
-  const evil = "/tmp/$(touch pwned)'x";
+  const windows = process.platform === 'win32';
+  const evil = windows ? "C:\\tmp\\$(touch pwned)'x" : "/tmp/$(touch pwned)'x";
   const s = parseClaude(file('c6.jsonl', [{ ...user('hi'), cwd: evil }, assistant('end_turn')]));
   assert.equal(s.open.kind, 'terminal');
-  assert.ok(s.open.value.startsWith(`cd '/tmp/$(touch pwned)'\\''x' && `));
+  assert.ok(s.open.value.startsWith(windows
+    ? "Set-Location -LiteralPath 'C:\\tmp\\$(touch pwned)''x'; "
+    : `cd '/tmp/$(touch pwned)'\\''x' && `));
 });
 
 const codexEvent = (type, ordinal) => ({ type: 'event_msg', ordinal, payload: { type } });

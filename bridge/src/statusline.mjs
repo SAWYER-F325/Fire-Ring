@@ -9,12 +9,11 @@
 // Set up in ~/.claude/settings.json:
 //   "statusLine": { "type": "command", "command": "<node> <this file>" }
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { dataDir, replaceFile } from './platform.mjs';
 
-const DATA_DIR = process.env.FIRE_RING_DATA_DIR
-  || path.join(os.homedir(), 'Library', 'Application Support', 'Fire Ring');
+const DATA_DIR = dataDir();
 export const STATUSLINE_FILE = path.join(DATA_DIR, 'claude-statusline.json');
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -45,7 +44,7 @@ export function save(limits, now = Date.now()) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const temp = STATUSLINE_FILE + '.' + process.pid + '.tmp';
   fs.writeFileSync(temp, JSON.stringify({ observedAt: now, rate_limits: reading }));
-  fs.renameSync(temp, STATUSLINE_FILE);
+  replaceFile(temp, STATUSLINE_FILE);
   return true;
 }
 

@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DATA_DIR } from './config.mjs';
 import { currentRoute } from './egress.mjs';
+import { WINDOWS, foldersIn } from './platform.mjs';
 
 const REFRESH_MS = 10 * 60_000;
 const RETRY_MS = 3 * 60_000;
@@ -36,13 +37,24 @@ try {
 /** The command line tool, or null when it is not installed. */
 export function agyPath() {
   const own = process.env.FIRE_RING_ANTIGRAVITY_HOME;
-  const places = own ? [path.join(path.dirname(own), 'bin', 'agy')] : [
-    path.join(os.homedir(), '.gemini', 'bin', 'agy'),
-    path.join(os.homedir(), '.local', 'bin', 'agy'),
+  const name = WINDOWS ? 'agy.exe' : 'agy';
+  const places = own ? [path.join(path.dirname(own), 'bin', name)] : WINDOWS ? windowsPlaces(name) : [
+    path.join(os.homedir(), '.gemini', 'bin', name),
+    path.join(os.homedir(), '.local', 'bin', name),
     '/opt/homebrew/bin/agy',
     '/usr/local/bin/agy',
   ];
   return places.find((file) => { try { fs.accessSync(file, fs.constants.X_OK); return true; } catch { return false; } }) || null;
+}
+
+// Its own installer's folder first: the copy in .gemini can be an old one that has no `usage`.
+function windowsPlaces(name) {
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  return [
+    path.join(local, 'agy', 'bin', name),
+    path.join(os.homedir(), '.gemini', 'bin', name),
+    ...foldersIn(path.join(local, 'Microsoft', 'WinGet', 'Packages'), 'Google.AntigravityCLI_').map((dir) => path.join(dir, name)),
+  ];
 }
 
 /** The environment for the tool: Fire Ring's route and no other. */
@@ -78,6 +90,10 @@ export function parseUsage(text) {
 
 const log = (text) => console.log('[antigravity] ' + new Date().toISOString().slice(0, 19).replace('T', ' ') + 'Z ' + text);
 
+// On Windows its updater flashes a black window; it stays off for these queries only.
+const QUIET = WINDOWS ? { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } : {};
+let command = (file) => [file];
+
 const routeKey = (route) => (route.offline ? 'off' : route.error ? 'error' : route.proxy ? route.proxy.host + ':' + route.proxy.port : 'direct');
 
 /**
@@ -88,8 +104,9 @@ const routeKey = (route) => (route.offline ? 'off' : route.error ? 'error' : rou
 function ask(file, route) {
   const moved = () => routeKey(currentRoute()) !== routeKey(route);
   return new Promise((resolve) => {
-    const child = execFile(file, ['--log-file', '/dev/null', 'usage', '--json'],
-      { env: routeEnv(route), cwd: os.tmpdir(), timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+    const [program, ...before] = command(file);
+    const child = execFile(program, [...before, '--log-file', WINDOWS ? 'NUL' : '/dev/null', 'usage', '--json'],
+      { env: { ...routeEnv(route), ...QUIET }, cwd: os.tmpdir(), timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
         clearInterval(watch);
         if (moved()) { resolve({ moved: true }); return; }
         let groups = [];
@@ -144,4 +161,8 @@ export function antigravityUsage(now = Date.now(), maxAge = REFRESH_MS) {
   return { missing: false, failed, observedAt: fresh ? reading.observedAt : null, groups: fresh ? reading.groups : [] };
 }
 
-export const _test = { settled: () => inflight || Promise.resolve() };
+export const _test = {
+  settled: () => inflight || Promise.resolve(),
+  /** The stand-in for the tool is a script, which Windows cannot start by itself. */
+  runWithNode: () => { command = (file) => [process.execPath, file]; },
+};

@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-ring-deepseek-'));
 process.env.FIRE_RING_DATA_DIR = dir;
-const { balancesFrom, validKeyShape } = await import('../src/deepseek-balance.mjs');
+const { balancesFrom, lastBalance, validKeyShape } = await import('../src/deepseek-balance.mjs');
 const { readQuota } = await import('../src/quota.mjs');
 const { writeConfig } = await import('../src/config.mjs');
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -30,13 +31,23 @@ test('only API keys of the expected shape are accepted', () => {
 });
 
 test('the balance appears only for a connected DeepSeek with its switch on', () => {
-  writeConfig({ providers: { dsh: false }, quota: { dsh: true } });
+  writeConfig({ proxy: { mode: 'off' }, providers: { dsh: false }, quota: { dsh: true } });   // offline: the real key is not read, nothing is asked
   assert.ok(!readQuota().some((q) => q.id === 'dsh'));
   writeConfig({ providers: { dsh: true }, quota: { dsh: false } });
   assert.ok(!readQuota().some((q) => q.id === 'dsh'));
   writeConfig({ quota: { dsh: true } });
   const q = readQuota().find((x) => x.id === 'dsh');
   assert.equal(q.kind, 'balance');
+  assert.equal(lastBalance().state, 'offline');
+});
+
+// Showing the balance asks DeepSeek for it, with the key in this computer's keychain.
+test('no test reads the real key or goes online for the balance', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const name of fs.readdirSync(here).filter((file) => file.endsWith('.test.mjs'))) {
+    const text = fs.readFileSync(path.join(here, name), 'utf8');
+    if (/quota: \{[^}]*dsh: true/.test(text)) assert.match(text, /mode: 'off'/, name + ' 打开了余额显示，会拿真实的密钥去联网查：配置里加上 proxy: { mode: \'off\' }');
+  }
 });
 
 test('spending counts drops between readings and ignores top-ups', async () => {

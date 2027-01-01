@@ -21,7 +21,7 @@
 这些是 Fire Ring 一直遵守的，PR 也请保持：
 
 - **隐私**：任务状态只在本机读取，不上传、不写进日志任何对话内容、Key、令牌或 Cookie。
-- **本机后台**：后台只认带对令牌（`X-Bridge-Token`）的请求，因为本机端口同一台 Mac 上的其他账户也连得上。新加的调用方请用现成的 `api()`、`bridgeRequest()`、`hook-relay.mjs` 或插件里的 `call()`，`bridge/test/bridge-token.test.mjs` 会检查。
+- **本机后台**：读写任务、设置的请求都要带对令牌（`X-Bridge-Token`），因为本机端口同一台 Mac 上的其他账户也连得上。新加的调用方请用现成的 `api()`、`bridgeRequest()`、`hook-relay.mjs` 或插件里的 `call()`，它们会带上令牌。反过来，Fire Ring 没开时那个端口可能被别的程序占着：`api()` 和 `bridgeRequest()` 只在 App 自己启动的后台写出新令牌之后才发；`hook-relay.mjs` 先问一句 `/hello`（这一句不用令牌），对方答得出来才发内容；插件的 `call()` 不确认，所以只能发对话编号和状态，不要用它发别的。`bridge/test/bridge-token.test.mjs` 会检查。
 - **网络**：所有对外请求都经过 `bridge/src/egress.mjs`，遵守用户在「设置 → 网络」里选的线路；连不上就停下报错，不偷偷换线路或直连。新增联网功能请先在 Issue 里说明。
 - **不借用登录**：不拿用户在其他软件里的登录凭据去调用没有公开的接口。接入新工具优先用官方提供的方式：本机记录、钩子（hooks）、插件。
 - **不打扰**：默认安静，新提醒、新弹窗默认关闭或可以关掉。
@@ -29,7 +29,7 @@
 
 ## 接入新的 AI 工具
 
-现在支持 Claude Code、Codex、Antigravity、Cursor、Grok、DeepSeek Harness。很欢迎接入更多工具（比如 Kimi Code），可以参考已有的接法：
+现在支持 Claude Code、Codex、Antigravity、Grok Build（原 Cursor）、Grok、DeepSeek Harness。很欢迎接入更多工具（比如 Kimi Code），可以参考已有的接法：
 
 - 读本机记录：`bridge/src/providers.mjs`（Claude Code、Codex）、`provider-antigravity.mjs`（Antigravity）。记录文件会越写越大，按行读的工具请用 `bridge/src/log-follow.mjs`，它只读新写进来的部分。
 - 钩子（hooks）：`provider-cursor.mjs`、`provider-grok.mjs`，工具在任务开始、结束时运行 `bridge/src/hook-relay.mjs` 上报状态。

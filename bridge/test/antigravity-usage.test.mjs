@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { WINDOWS, useHome } from './home.mjs';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-ring-agy-'));
-process.env.HOME = home;
+useHome(home);
 process.env.FIRE_RING_DATA_DIR = path.join(home, 'data');
 process.env.FIRE_RING_ANTIGRAVITY_HOME = path.join(home, '.gemini', 'antigravity');
 process.env.NO_PROXY = '*';
@@ -32,7 +33,9 @@ const answer = ({ five = 0.46, week = 0.62, fiveReset, weekReset }) => JSON.stri
   { name: 'Claude and GPT models', buckets: [
     { id: '3p-weekly', window: 'weekly', remaining_fraction: 1 },
     { id: '3p-5h', window: '5h', remaining_fraction: 1 }] }] } } });
-const fake = (body) => fs.writeFileSync(path.join(bin, 'agy'), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
+const file = (name) => JSON.stringify(path.join(home, name));
+const fake = (body) => fs.writeFileSync(path.join(bin, WINDOWS ? 'agy.exe' : 'agy'), "const fs = require('node:fs');\n" + body + '\n', { mode: 0o755 });
+_test.runWithNode();
 const now = Date.now();
 const fiveReset = now + 80 * MIN;
 const weekReset = now + 5 * 24 * 60 * MIN;
@@ -60,21 +63,21 @@ test('没装命令行：照旧显示本机用量，并说明缺什么', () => {
 
 test('查到后显示剩余额度；命令拿到的确实是设置里的代理，没有例外名单', async () => {
   fs.writeFileSync(path.join(home, 'answer'), answer({ fiveReset, weekReset }));
-  fake('echo "$HTTPS_PROXY|$NO_PROXY|$*" >> "' + home + '/calls"; cat "' + home + '/answer"');
+  fake(`fs.appendFileSync(${file('calls')}, [process.env.HTTPS_PROXY, process.env.NO_PROXY, process.argv.slice(2).join(' ')].join('|') + '\\n'); process.stdout.write(fs.readFileSync(${file('answer')}));`);
   readAntigravityQuota(now);
   await _test.settled();
   const q = readAntigravityQuota(now + 1000);
   assert.deepEqual(q.windows.map((w) => [w.group, w.kind, Math.round(w.leftPercent)]),
     [['gemini', 'five_hour', 46], ['gemini', 'weekly', 62], ['3p', 'five_hour', 100], ['3p', 'weekly', 100]]);
   assert.equal(q.source, 'cli');
-  assert.deepEqual(fs.readFileSync(path.join(home, 'calls'), 'utf8').trim().split('\n'), [PROXY + '||--log-file /dev/null usage --json']);
+  assert.deepEqual(fs.readFileSync(path.join(home, 'calls'), 'utf8').trim().split('\n'), [PROXY + '||--log-file ' + (WINDOWS ? 'NUL' : '/dev/null') + ' usage --json']);
 });
 
 test('刚被拒绝：马上重查一次；还没查到新数时，对应的那一项先算用尽，另一组不受影响', async () => {
   const d = new Date();
   const two = (n) => String(n).padStart(2, '0');
-  const file = path.join(logs, 'cli-' + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + '_000000.log');
-  fs.writeFileSync(file, 'E' + two(d.getMonth() + 1) + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds())
+  const refusal = path.join(logs, 'cli-' + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + '_000000.log');
+  fs.writeFileSync(refusal, 'E' + two(d.getMonth() + 1) + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds())
     + '.0 1 x.go:1] Individual quota reached. Resets in ' + Math.round((fiveReset - d) / 1000) + 's.\n');
   const q = readAntigravityQuota(now + 2000);
   assert.deepEqual(limitScopes(q).map((s) => [s.scope, usedUpLimits(s).map((l) => l.kind)]), [['gemini', ['five_hour']], ['3p', []]]);
@@ -84,11 +87,11 @@ test('刚被拒绝：马上重查一次；还没查到新数时，对应的那�
   for (let i = 0; i < 5; i++) readAntigravityQuota(now + 4000 + i);   // 同一次拒绝只多查一次
   await _test.settled();
   assert.equal(fs.readFileSync(path.join(home, 'calls'), 'utf8').trim().split('\n').length, 2);
-  fs.rmSync(file);
+  fs.rmSync(refusal);
 });
 
 test('偶尔断一次：马上沿同一线路再查一次就有了', async () => {
-  fake('if [ -e "' + home + '/dropped" ]; then cat "' + home + '/answer"; else touch "' + home + '/dropped"; echo "Post: EOF" >&2; exit 1; fi');
+  fake(`if (fs.existsSync(${file('dropped')})) process.stdout.write(fs.readFileSync(${file('answer')})); else { fs.writeFileSync(${file('dropped')}, ''); console.error('Post: EOF'); process.exitCode = 1; }`);
   readAntigravityQuota(now + 12 * MIN);
   await _test.settled();
   assert.equal(antigravityUsage(now + 12 * MIN).failed, null);
@@ -96,7 +99,7 @@ test('偶尔断一次：马上沿同一线路再查一次就有了', async () =>
 });
 
 test('查不到时沿用旧数并标明；断网模式下不去查', async () => {
-  fake('echo boom >&2; echo x >> "' + home + '/failed"; exit 1');
+  fake(`console.error('boom'); fs.appendFileSync(${file('failed')}, 'x\\n'); process.exitCode = 1;`);
   readAntigravityQuota(now + 30 * MIN);
   await _test.settled();
   const q = readAntigravityQuota(now + 31 * MIN);
@@ -111,7 +114,7 @@ test('查不到时沿用旧数并标明；断网模式下不去查', async () =>
 
 test('查询途中切到断网：停掉正在跑的那次，不再沿旧线路重试', async () => {
   writeConfig({ proxy: { mode: 'custom', url: PROXY } });
-  fake('echo x >> "' + home + '/slow"; exec sleep 20');
+  fake(`fs.appendFileSync(${file('slow')}, 'x\\n'); setTimeout(() => {}, 20_000);`);
   const began = Date.now();
   readAntigravityQuota(now + 70 * MIN);
   setTimeout(() => writeConfig({ proxy: { mode: 'off', url: PROXY } }), 300);

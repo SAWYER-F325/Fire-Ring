@@ -1,0 +1,2 @@
+# 在 Windows 上检出时也保持同样的换行，测试按原文比对页面
+* text=auto eol=lf

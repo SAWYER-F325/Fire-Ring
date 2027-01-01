@@ -15,7 +15,7 @@ export const CACHE_DIR = process.env.DSH_BRIDGE_CACHE_DIR
 
 function shortProject(cwd) {
   if (!cwd) return '';
-  const parts = cwd.split('/').filter(Boolean);
+  const parts = cwd.split(/[\\/]/).filter(Boolean);
   if (parts.length <= 2) return cwd;
   return '…/' + parts.slice(-2).join('/');
 }
@@ -74,6 +74,7 @@ export function readSessions({
   maxAgeMs = MAX_AGE_MS,
   maxIdle = MAX_IDLE,
   keepIds = null,
+  onSkipped = () => {},   // told of each one left out
 } = {}) {
   const resolvedDir = path.resolve(cacheDir);
   const prefix = resolvedDir.endsWith(path.sep) ? resolvedDir : resolvedDir + path.sep;
@@ -107,6 +108,7 @@ export function readSessions({
     // Use lastPromptAt when present so a bulk cache rewrite by DSH does not resurrect weeks-old sessions.
     const activityAt = session.lastPromptAt > 0 ? session.lastPromptAt : session.cacheMtime;
     if (activityAt >= cutoff) idle.push({ session, activityAt });
+    else onSkipped(session);
   }
 
   for (const key of fileCache.keys()) {
@@ -114,6 +116,7 @@ export function readSessions({
   }
 
   idle.sort((a, b) => b.activityAt - a.activityAt);
+  for (const entry of idle.slice(maxIdle)) onSkipped(entry.session);
   return [...active, ...idle.slice(0, maxIdle).map((entry) => entry.session)];
 }
 

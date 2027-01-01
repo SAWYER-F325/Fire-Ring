@@ -46,10 +46,6 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     private var lastPointerSent: CFTimeInterval = 0
     private var watchdog: Timer?
     private var failedChecks = 0
-    private var blankRenderChecks = 0
-    private var lastVisualCheckAt: CFTimeInterval = 0
-    private var lastVisualSnapshotAt: CFTimeInterval = 0
-    private var wakeCheckWork: DispatchWorkItem?
     private var webCreatedAt: CFTimeInterval = 0
     private var screensSleptAt: CFTimeInterval = 0
     private var screensAsleep = false
@@ -57,6 +53,7 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     private var nextReloadAt: CFTimeInterval = 0
     private var fullscreenTimer: Timer?
     private var lastFullscreen: Bool?
+    private var islandSeen = "null"   // what the notch page has already shown, as JSON; the next page goes on from there
     private var fullscreenChecking = false
     private var alertSeq: Int?          // the last alert delivered (or already there at launch)
     private var alertTimer: Timer?
@@ -192,10 +189,16 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         }
     }
 
+    /// Seconds on a clock that keeps going while the Mac sleeps, which CACurrentMediaTime() does not.
+    private static func clock() -> CFTimeInterval {
+        CFTimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000
+    }
+
     private func makeIslandWebView() -> WKWebView {
         let controller = WKUserContentController()
         controller.add(self, name: "ui")
-        let geometry = "window.__NOTCH__ = \(notchGeometryJSON());"
+        // A rebuilt page has to know it is hidden in full screen before it first draws, or it shows itself there.
+        let geometry = "window.__NOTCH__ = \(notchGeometryJSON()); window.__FULLSCREEN__ = \(lastFullscreen ?? false); window.__SEEN__ = \(islandSeen);"
         controller.addUserScript(
             WKUserScript(source: geometry, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
@@ -209,7 +212,7 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         view.setValue(false, forKey: "drawsBackground")
         view.allowsMagnification = false
         view.navigationDelegate = self
-        webCreatedAt = CACurrentMediaTime()
+        webCreatedAt = Self.clock()
         return view
     }
 
@@ -226,8 +229,6 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     /// surface that a plain reload() cannot cure.
     private func rebuildIslandWebView(reason: String) {
         NSLog("Fire Ring: rebuilding island WebView (%@)", reason)
-        wakeCheckWork?.cancel()
-        wakeCheckWork = nil
         if let old = web {
             old.stopLoading()
             old.navigationDelegate = nil
@@ -241,9 +242,6 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         lastHoverInside = false
         enclosedInside = false
         failedChecks = 0
-        blankRenderChecks = 0
-        lastVisualCheckAt = 0
-        lastVisualSnapshotAt = 0
         loadIslandPage()
         if panel.alphaValue > 0 {
             panel.orderFrontRegardless()
@@ -252,21 +250,19 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
 
     @objc private func screensSlept() {
         screensAsleep = true
-        screensSleptAt = CACurrentMediaTime()
-        wakeCheckWork?.cancel()
-        wakeCheckWork = nil
+        screensSleptAt = Self.clock()
         callJS("window.__setPaused && window.__setPaused(true)")
     }
 
     @objc private func resync() {
-        let now = CACurrentMediaTime()
+        let now = Self.clock()
         let sleptDuration = screensSleptAt > 0 ? (now - screensSleptAt) : 0
         screensAsleep = false
         screensSleptAt = 0
-        lastVisualCheckAt = 0
         // After a long sleep (>30 min) on an older WebView (>6 h), recycle cleanly
-        // so WebKit's compositor layer and WebContent memory start fresh.
-        if sleptDuration >= 1800 && (now - webCreatedAt) >= 21_600 {
+        // so WebKit's compositor layer and WebContent memory start fresh. Not while
+        // the notch is put away: a reminder waiting to come back lives in the page.
+        if panel.alphaValue > 0 && sleptDuration >= 1800 && (now - webCreatedAt) >= 21_600 {
             rebuildIslandWebView(reason: "long sleep wake refresh")
             settings.resync()
             return
@@ -277,13 +273,6 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             panel.orderFrontRegardless()
         }
         settings.resync()
-        // Coalesce didWake + screensDidWake so one transient wake frame cannot count twice.
-        wakeCheckWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.checkVisualRender(force: true)
-        }
-        wakeCheckWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
     }
 
     private func checkPage() {
@@ -299,84 +288,22 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             let silence = (value as? NSNumber)?.doubleValue ?? -1
             self.failedChecks = error == nil ? 0 : self.failedChecks + 1
             guard silence > 60_000 || self.failedChecks >= 3 else {
-                if self.blankRenderChecks == 0 && CACurrentMediaTime() >= self.nextReloadAt {
+                // Cured only once the page has heard from the bridge, which it does at
+                // least every 25 s; one just made is merely not silent for long yet.
+                if silence >= 0 && silence < 30_000 && Self.clock() >= self.nextReloadAt {
                     self.reloadBackoff = 0
                 }
-                self.checkVisualRender(force: false)
                 return
             }
             // A rebuild that does not cure it waits longer before the next one:
             // 1, 2, 4 ... up to 15 minutes.
-            let now = CACurrentMediaTime()
+            let now = Self.clock()
             guard now >= self.nextReloadAt else { return }
             self.reloadBackoff = min(max(self.reloadBackoff * 2, 60), 900)
             self.nextReloadAt = now + self.reloadBackoff
             NSLog("Fire Ring: page stuck (silent %.0f ms, %d failed checks), rebuilding", silence, self.failedChecks)
             self.rebuildIslandWebView(reason: "page stuck")
         }
-    }
-
-    /// Samples a tiny patch of the top-center obsidian bar inside the WebView
-    /// (zero macOS permissions). If two consecutive checks produce an empty
-    /// transparent image while the island should be visible, rebuild the WebView.
-    private func checkVisualRender(force: Bool) {
-        guard !screensAsleep,
-              panel.alphaValue > 0,
-              panel.occlusionState.contains(.visible),
-              shapeSize.width >= 100,
-              shapeSize.height >= 24 else {
-            blankRenderChecks = 0
-            return
-        }
-        let now = CACurrentMediaTime()
-        guard now - webCreatedAt > 10 else { return }
-        guard now - lastVisualSnapshotAt >= 15 else { return }
-        if !force && blankRenderChecks == 0 && (now - lastVisualCheckAt) < 300 { return }
-        lastVisualCheckAt = now
-        lastVisualSnapshotAt = now
-
-        let config = WKSnapshotConfiguration()
-        let sampleY: CGFloat = web.isFlipped ? 6 : max(0, canvas.height - 22)
-        config.rect = CGRect(x: canvas.width / 2 - 20, y: sampleY, width: 40, height: 16)
-        config.snapshotWidth = 10
-        config.afterScreenUpdates = false
-        let targetWeb = web
-        web.takeSnapshot(with: config) { [weak self] image, error in
-            guard let self, self.web === targetWeb, !self.screensAsleep, self.panel.alphaValue > 0 else { return }
-            if error == nil, let image, Self.hasVisiblePixels(image) {
-                self.blankRenderChecks = 0
-                self.reloadBackoff = 0
-                return
-            }
-            self.blankRenderChecks += 1
-            if self.blankRenderChecks < 2 { return }
-            let t = CACurrentMediaTime()
-            guard t >= self.nextReloadAt else { return }
-            self.reloadBackoff = min(max(self.reloadBackoff * 2, 60), 900)
-            self.nextReloadAt = t + self.reloadBackoff
-            self.rebuildIslandWebView(reason: "blank render snapshot")
-        }
-    }
-
-    private static func hasVisiblePixels(_ image: NSImage) -> Bool {
-        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return false }
-        let w = cg.width, h = cg.height
-        guard w > 0, h > 0 else { return false }
-        var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        guard let ctx = CGContext(
-            data: &pixels,
-            width: w,
-            height: h,
-            bitsPerComponent: 8,
-            bytesPerRow: w * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return false }
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-        for i in stride(from: 3, to: pixels.count, by: 4) {
-            if pixels[i] > 16 { return true }
-        }
-        return false
     }
 
     /// 全屏 App 里刘海怎么显示由页面按设置决定；这里只告诉它现在是不是全屏。
@@ -760,12 +687,14 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
     private static let bridgeURL = "http://127.0.0.1:47821"
 
     /// Every call to the bridge carries the token: the loopback port is shared by
-    /// all accounts on this Mac, so the bridge answers nothing without it.
+    /// all accounts on this Mac, so the bridge answers nothing without it, and nil
+    /// comes back here while our bridge does not hold the port.
     static func bridgeRequest(_ path: String, method: String = "GET") -> URLRequest? {
-        guard let url = URL(string: bridgeURL + path) else { return nil }
+        let token = BridgeToken.current()
+        guard !token.isEmpty, let url = URL(string: bridgeURL + path) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue(BridgeToken.current(), forHTTPHeaderField: "X-Bridge-Token")
+        request.setValue(token, forHTTPHeaderField: "X-Bridge-Token")
         return request
     }
 
@@ -777,9 +706,30 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         return URLSession(configuration: config)
     }()
 
+    /// The bridge's answers as JSON text, "null" for one that does not come in time.
+    static func latest(_ paths: [String], _ done: @escaping ([String]) -> Void) {
+        var texts = [String](repeating: "null", count: paths.count)
+        let group = DispatchGroup()
+        for (index, path) in paths.enumerated() {
+            guard var request = bridgeRequest(path) else { continue }
+            request.timeoutInterval = 0.5
+            group.enter()
+            localSession.dataTask(with: request) { data, _, _ in
+                // Checked to be JSON: it goes into a script as it is.
+                let valid = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } is [String: Any]
+                let text = valid ? data.flatMap { String(data: $0, encoding: .utf8) } : nil
+                DispatchQueue.main.async {
+                    if let text { texts[index] = text }
+                    group.leave()
+                }
+            }.resume()
+        }
+        group.notify(queue: .main) { done(texts) }
+    }
+
     private func showStatusMenu() {
         settings.close()
-        guard let request = Self.bridgeRequest("/state") else { return }
+        guard let request = Self.bridgeRequest("/state") else { return popStatusMenu(counts: nil) }
         Self.localSession.dataTask(with: request) { [weak self] data, _, _ in
             var counts: (waiting: Int, running: Int)?
             if let data, let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -809,6 +759,9 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         menu.addItem(.separator())
 
         let alerts = FireRingPaths.readConfig()["alerts"] as? [String: Any]
+        let mute = menuItem("静音", #selector(toggleMute))
+        mute.state = alerts?["muted"] as? Bool == true ? .on : .off
+        menu.addItem(mute)
         let pausedUntil = (alerts?["pausedUntil"] as? NSNumber)?.doubleValue ?? 0
         if pausedUntil > Date().timeIntervalSince1970 * 1000 {
             let until = Date(timeIntervalSince1970: pausedUntil / 1000)
@@ -848,6 +801,11 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
         guard var request = Self.bridgeRequest(path, method: "POST") else { return }
         if let json { request.httpBody = try? JSONSerialization.data(withJSONObject: json) }
         Self.localSession.dataTask(with: request).resume()
+    }
+
+    /// 只关声音，刘海和通知照常。
+    @objc private func toggleMute(_ item: NSMenuItem) {
+        postBridge("/alerts/prefs", json: ["muted": item.state != .on])
     }
 
     @objc private func pauseAlertsHour() {
@@ -924,10 +882,14 @@ final class Island: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKN
             // The notch page forwards alerts too; whichever arrives first plays.
             if let seq = (body["seq"] as? NSNumber)?.intValue { deliverAlert(seq: seq, event: body, via: "刘海页面") }
             else { AlertCenter.shared.deliver(body) }
+        case "seen":
+            let seen = body["seen"] as? [String: Any]
+            islandSeen = seen.flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "null"
         case "burn":
-            // 清除时的燃烧声：单条「余烬」，全部「呼燃」。音量跟提示音一致。
+            // 清除时的燃烧声：单条「余烬」，全部「呼燃」。音量和静音跟提示音一致。
             let alerts = FireRingPaths.readConfig()["alerts"] as? [String: Any]
-            let volume = (alerts?["volume"] as? NSNumber)?.doubleValue ?? 60
+            let muted = alerts?["muted"] as? Bool ?? false
+            let volume = muted ? 0 : (alerts?["volume"] as? NSNumber)?.doubleValue ?? 60
             AlertCenter.shared.play(body["scope"] as? String == "all" ? "fr-blaze" : "fr-singe", volume: volume)
         case "closePanel":
             settings.close()
@@ -1020,8 +982,11 @@ final class SettingsPanel {
     }
 
     func didFinishLoad() {
-        guard isOpen else { return }
-        web?.evaluateJavaScript("window.__setPanelVisible && window.__setPanelVisible(true)", completionHandler: nil)
+        guard isOpen, let web else { return }
+        prepare(web) { [weak self] in
+            let open = self?.isOpen ?? false
+            web.evaluateJavaScript(open ? "window.__onOpen && window.__onOpen()" : "window.__setPanelVisible && window.__setPanelVisible(false)", completionHandler: nil)
+        }
     }
 
     func resync() {
@@ -1302,16 +1267,30 @@ final class SettingsPanel {
         let targetWeb = web
         window.appearance = FireRingTheme.appearance
         position(below: button)
-        let ask = LoginItem.shouldAsk ? "true" : "false"
-        web.evaluateJavaScript("window.__setLoginAsk && window.__setLoginAsk(\(ask)); window.__prepareOpen && window.__prepareOpen(\(Int(availableHeight)))") { [weak self] value, _ in
+        prepare(targetWeb) { [weak self] in
             guard let self else { return }
-            self.isOpening = false
-            guard self.openGeneration == gen, self.web === targetWeb, !self.isOpen else {
-                targetWeb.evaluateJavaScript("window.__setPanelVisible && window.__setPanelVisible(false)", completionHandler: nil)
+            guard self.openGeneration == gen, self.web === targetWeb else {
+                // Closed again meanwhile. Another opening under way needs the page awake.
+                if !self.isOpening && !self.isOpen {
+                    targetWeb.evaluateJavaScript("window.__setPanelVisible && window.__setPanelVisible(false)", completionHandler: nil)
+                }
                 return
             }
-            if let next = value as? NSNumber, next.doubleValue > 0 { self.jumpToHeight(CGFloat(next.doubleValue)) }
+            self.isOpening = false
             self.open(relativeTo: button)
+        }
+    }
+
+    /// Readies the page to be seen, and the card to be as tall. The page does not
+    /// follow the bridge while closed, so it is handed what there is to show.
+    private func prepare(_ page: WKWebView, then done: @escaping () -> Void) {
+        let ask = LoginItem.shouldAsk ? "true" : "false"
+        Island.latest(["/state", "/quota"]) { [weak self] latest in
+            guard let self else { return }
+            page.evaluateJavaScript("window.__setLoginAsk && window.__setLoginAsk(\(ask)); window.__prepareOpen && window.__prepareOpen(\(Int(self.availableHeight)), \(latest[0]), \(latest[1]))") { [weak self] value, _ in
+                if let self, self.web === page, let next = value as? NSNumber, next.doubleValue > 0 { self.jumpToHeight(CGFloat(next.doubleValue)) }
+                done()
+            }
         }
     }
 
@@ -1786,15 +1765,36 @@ app.run()
 /// The bridge's token, in the data folder that only this account can read. The
 /// bridge writes a new one each time it starts and holds the port, so it is read
 /// fresh for every request and handed on to the pages whenever it changes.
+///
+/// It is empty until the bridge this app started holds the port, and again once
+/// that bridge ends: another account's program may be listening there, so neither
+/// the app nor its pages send anything without it.
 enum BridgeToken {
     private static let pages = NSHashTable<WKWebView>.weakObjects()
     private static var handedOut = ""
     private static var handedOutAt = Date.distantPast
+    /// What the file held before this app's bridge started: a token of an earlier run.
+    private static var earlier: String?
 
-    static func current() -> String {
+    private static func onDisk() -> String {
         let file = FireRingPaths.data.appendingPathComponent("token")
         return ((try? String(contentsOf: file, encoding: .utf8)) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func current() -> String {
+        guard let earlier else { return "" }
+        let token = onDisk()
+        return token == earlier ? "" : token
+    }
+
+    static func bridgeStarting() {
+        earlier = onDisk()
+    }
+
+    static func bridgeStopped() {
+        earlier = nil
+        handOut()
     }
 
     static func watch(_ page: WKWebView) {
@@ -1805,7 +1805,7 @@ enum BridgeToken {
     /// created with, so the current one also goes out every ten seconds.
     static func handOut() {
         let token = current()
-        guard !token.isEmpty, token != handedOut || Date().timeIntervalSince(handedOutAt) > 10 else { return }
+        guard token != handedOut || Date().timeIntervalSince(handedOutAt) > 10 else { return }
         handedOut = token
         handedOutAt = Date()
         let script = "window.__BRIDGE_TOKEN__ = \"\(token)\";"

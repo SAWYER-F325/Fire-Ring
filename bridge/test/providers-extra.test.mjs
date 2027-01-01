@@ -87,17 +87,40 @@ test('Cursor reads local transcripts and merges real-time hook transitions', () 
   assert.equal(list.length, 1);
   assert.equal(list[0].title, '修复登录页样式');
   assert.equal(list[0].running, false);
+  assert.deepEqual(list[0].open, { kind: 'url', value: 'cursor://anysphere.cursor-deeplink/agent?id=c-1' });
 
   recordCursorHook({ hook_event_name: 'beforeSubmitPrompt', conversation_id: 'c-2', workspace_roots: [home], prompt: '加一个导出按钮' }, now);
   list = readCursorSessions(now + 500);
   const c2 = list.find((s) => s.id === 'c-2');
   assert.equal(c2.running, true);
   assert.equal(c2.title, '加一个导出按钮');
-  assert.equal(c2.open.kind, 'url');
+  assert.deepEqual(c2.open, { kind: 'url', value: 'cursor://anysphere.cursor-deeplink/agent?id=c-2' });
 
   recordCursorHook({ hook_event_name: 'stop', conversation_id: 'c-2' }, now + 2000);
   const c2Done = readCursorSessions(now + 2500).find((s) => s.id === 'c-2');
   assert.equal(c2Done.running, false);
+});
+
+test('a conversation whose id would not survive in a link only brings its app forward', () => {
+  clearCursorHooksForTest();
+  recordCursorHook({ hook_event_name: 'stop', conversation_id: 'x&id=../y' });
+  assert.equal(readCursorSessions().find((s) => s.id === 'x&id=../y').open.kind, 'app');
+  clearCursorHooksForTest();
+});
+
+test('on Windows a long task keeps running while its transcript grows, wherever the app says that is', { skip: process.platform !== 'win32' }, () => {
+  clearCursorHooksForTest();
+  const now = Date.now();
+  const file = path.join(home, 'elsewhere.jsonl');
+  fs.writeFileSync(file, '{}\n');
+  const began = now - 60 * 60_000;
+  for (const [id, transcript_path] of [['c-grows', file], ['c-gone', path.join(home, 'missing.jsonl')]]) {
+    recordCursorHook({ hook_event_name: 'beforeSubmitPrompt', conversation_id: id, prompt: 'x', transcript_path }, began);
+  }
+  const running = Object.fromEntries(readCursorSessions(now).map((s) => [s.id, s.running]));
+  assert.equal(running['c-grows'], true);
+  assert.equal(running['c-gone'], false);
+  clearCursorHooksForTest();
 });
 
 test('Cursor hook connect preserves existing user hooks and disconnect removes only Fire Ring entries', () => {
@@ -114,6 +137,32 @@ test('Cursor hook connect preserves existing user hooks and disconnect removes o
   assert.equal(disconnectCursorHooks(), 'off');
   const afterDisconnect = JSON.parse(fs.readFileSync(hooksFile, 'utf8'));
   assert.deepEqual(afterDisconnect.hooks, existing.hooks);
+});
+
+test('连接 Grok Build 时，读不懂的 hooks.json 一个字都不动；开头带标记的照样认得', () => {
+  const hooksFile = path.join(cursorRoot, 'hooks.json');
+  const mine = { version: 1, hooks: { stop: [{ command: 'mine' }] } };
+  for (const broken of ['{ "hooks": { "stop": [ // 我的', '[]', '', '{"hooks":{"stop":{"mine":1}}}', '{"hooks":[1]}']) {
+    fs.writeFileSync(hooksFile, broken);
+    assert.throws(() => connectCursorHooks(), /没有改动它/);
+    assert.equal(fs.readFileSync(hooksFile, 'utf8'), broken);
+  }
+  fs.writeFileSync(hooksFile, '\uFEFF' + JSON.stringify(mine));
+  assert.equal(connectCursorHooks(), 'on');
+  assert.equal(JSON.parse(fs.readFileSync(hooksFile, 'utf8')).hooks.stop[0].command, 'mine');
+  assert.equal(disconnectCursorHooks(), 'off');
+  assert.deepEqual(JSON.parse(fs.readFileSync(hooksFile, 'utf8')).hooks, mine.hooks);
+
+  // 文件是 Fire Ring 新建的，你后来在里面加了别的：断开时只拿走自己的
+  for (const name of [hooksFile, hooksFile + '.fire-ring-backup']) fs.rmSync(name, { force: true });
+  connectCursorHooks();
+  fs.writeFileSync(hooksFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(hooksFile, 'utf8')), theme: 'mine' }));
+  disconnectCursorHooks();
+  assert.deepEqual(JSON.parse(fs.readFileSync(hooksFile, 'utf8')), { version: 1, hooks: {}, theme: 'mine' });
+  fs.rmSync(hooksFile);
+  connectCursorHooks();
+  disconnectCursorHooks();
+  assert.equal(fs.existsSync(hooksFile), false);
 });
 
 test('Grok reads CLI updates.jsonl, deduplicates with Grok Desktop, and handles standalone hooks cleanly', () => {

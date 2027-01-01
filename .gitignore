@@ -2,3 +2,8 @@ build/
 dist/
 .DS_Store
 *.log
+
+# Windows 版的依赖和打包产物
+node_modules/
+windows/runtime/
+windows/dist/

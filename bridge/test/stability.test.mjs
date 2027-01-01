@@ -3,12 +3,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { readCodexGlobalReadState } from '../src/providers.mjs';
-import { readSessions } from '../src/sessions.mjs';
-import { createTracker, FINISHED_KEEP_MS } from '../src/status.mjs';
+import { useHome } from './home.mjs';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-ring-stability-'));
+const dataDir = path.join(tmpDir, 'data');
+const codexHome = path.join(tmpDir, '.codex');
+const port = 47000 + Math.floor(Math.random() * 800);
+useHome(tmpDir);
+Object.assign(process.env, {
+  CODEX_HOME: codexHome, FIRE_RING_DATA_DIR: dataDir, FIRE_RING_PORT: String(port),
+  FIRE_RING_LONG_POLL_MS: '120', FIRE_RING_REFRESH_MS: '30',
+});
+const { readCodexGlobalReadState, readCodexSessions } = await import('../src/providers.mjs');
+const { readSessions } = await import('../src/sessions.mjs');
+const { createTracker, FINISHED_KEEP_MS } = await import('../src/status.mjs');
+const { createAlerts } = await import('../src/alerts.mjs');
+const { normalizeAlerts } = await import('../src/config.mjs');
 test.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
 
 test('codex read state: reads sqlite WAL updates and falls back to json when absent', () => {
@@ -211,40 +223,126 @@ test('tracker: prunes expired finished entries at startup and during runtime (24
   assert.deepEqual(saved.at(-1), {});
 });
 
-test('http /state?rev= returns unchanged keepalive on long-poll timeout without resending full snapshot', async () => {
-  const prevData = process.env.FIRE_RING_DATA_DIR;
-  const prevPoll = process.env.FIRE_RING_LONG_POLL_MS;
-  const prevRefresh = process.env.FIRE_RING_REFRESH_MS;
-  const dataDir = path.join(tmpDir, 'http-data');
-  fs.mkdirSync(dataDir, { recursive: true });
-  process.env.FIRE_RING_DATA_DIR = dataDir;
-  process.env.FIRE_RING_LONG_POLL_MS = '120';
-  process.env.FIRE_RING_REFRESH_MS = '60000';
-
-  const { startStateServer } = await import(`../src/http.mjs?t=${Date.now()}`);
-  const server = startStateServer(0);
-  await new Promise((resolve) => server.once('listening', resolve));
-  const { port } = server.address();
-  const token = fs.readFileSync(path.join(dataDir, 'token'), 'utf8').trim();
-  const headers = { 'X-Bridge-Token': token };
-
-  try {
-    const firstRes = await fetch(`http://127.0.0.1:${port}/state`, { headers });
-    assert.equal(firstRes.status, 200);
-    const first = await firstRes.json();
-    assert.ok(Array.isArray(first.sessions));
-    assert.equal(first.unchanged, undefined);
-
-    const keepaliveRes = await fetch(`http://127.0.0.1:${port}/state?rev=${first.rev}`, { headers });
-    assert.equal(keepaliveRes.status, 200);
-    const keepalive = await keepaliveRes.json();
-    assert.equal(keepalive.rev, first.rev);
-    assert.equal(keepalive.unchanged, true);
-    assert.equal('sessions' in keepalive, false);
-  } finally {
-    server.close();
-    if (prevData === undefined) delete process.env.FIRE_RING_DATA_DIR; else process.env.FIRE_RING_DATA_DIR = prevData;
-    if (prevPoll === undefined) delete process.env.FIRE_RING_LONG_POLL_MS; else process.env.FIRE_RING_LONG_POLL_MS = prevPoll;
-    if (prevRefresh === undefined) delete process.env.FIRE_RING_REFRESH_MS; else process.env.FIRE_RING_REFRESH_MS = prevRefresh;
+test('codex: only a thread seen to leave the unread list was opened; other settings written to the same file say nothing', () => {
+  const day = path.join(codexHome, 'sessions', '2026', '01', '01');
+  fs.mkdirSync(day, { recursive: true });
+  const at = new Date().toISOString();
+  for (const [id, source, originator] of [['opened', 'vscode', 'Codex Desktop'], ['unread', 'vscode', 'Codex Desktop'],
+    ['watched', 'vscode', 'Codex Desktop'], ['in-terminal', 'cli', 'codex_cli_rs']]) {
+    fs.writeFileSync(path.join(day, `rollout-${id}.jsonl`), [
+      { timestamp: at, type: 'session_meta', payload: { id, cwd: '/tmp/x', source, originator } },
+      { timestamp: at, ordinal: 1, type: 'event_msg', payload: { type: 'task_started' } },
+      { timestamp: at, ordinal: 2, type: 'event_msg', payload: { type: 'task_complete' } },
+    ].map((r) => JSON.stringify(r) + '\n').join(''));
   }
+  const file = path.join(codexHome, '.codex-global-state.json');
+  let wrote = Math.ceil(Date.now() / 1000) * 1000;
+  const opened = (unread, others = {}) => {
+    fs.writeFileSync(file, JSON.stringify({ ...others, 'electron-thread-read-state-v1': { unreadByIdentity: { u1: { local: unread } } } }));
+    wrote += 10_000;
+    fs.utimesSync(file, new Date(wrote), new Date(wrote));
+    const sessions = readCodexSessions();
+    assert.equal(sessions.length, 4);
+    return Object.fromEntries(sessions.filter((s) => s.viewedAt).map((s) => [s.id, s.viewedAt]));
+  };
+  assert.deepEqual(opened(['opened', 'unread']), {});
+  assert.deepEqual(opened(['opened', 'unread'], { theme: 'dark' }), {}, '改了别的设置，不算看过任何一条');
+  const when = { opened: wrote + 10_000 };
+  assert.deepEqual(opened(['unread'], { theme: 'dark' }), when);
+  assert.deepEqual(opened(['unread'], { theme: 'light' }), when, '看过的时间不跟着别的设置往后挪');
+  assert.deepEqual(opened(['opened', 'unread']), {}, '又完成了一轮，还没看');
+});
+
+test('tracker: a quick turn in a DeepSeek conversation that was off the list for days still counts as finished', () => {
+  let t = 5_000_000_000;
+  const tracker = createTracker({ now: () => t });
+  const session = (completedTurns) => ({ id: 'dsh-1', provider: 'dsh', running: false, completedTurns });
+  tracker.update([session(3)]);
+  for (let hour = 0; hour < 30; hour += 1) { t += 60 * 60 * 1000; tracker.update([]); }   // too old to be listed
+  tracker.update([session(4)]);   // answered between two reads
+  assert.equal(tracker.finishedAt('dsh-1'), t);
+});
+
+test('dsh: after a restart too, a quick turn in a conversation left off the list finishes and rings once', () => {
+  const cacheDir = path.join(tmpDir, 'dsh-restart');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  let now = 30_000_000_000;
+  const tracker = createTracker({ now: () => now });
+  const config = { alerts: normalizeAlerts({}), providers: { dsh: true } };
+  const alerts = createAlerts({ now: () => now, config: () => config, quotas: () => [], deepseekBalance: () => null });
+  const read = () => {
+    const sessions = readSessions({ cacheDir, now, maxIdle: 1, onSkipped: (s) => tracker.baseline(s.id, s.completedTurns) })
+      .map((s) => ({ id: s.id, provider: 'dsh', title: s.title, running: s.running, completedTurns: s.completedTurns }));
+    tracker.update(sessions);
+    for (const s of sessions) Object.assign(s, { finishedAt: tracker.finishedAt(s.id), turnEndedAt: tracker.endedAt(s.id), status: tracker.finishedAt(s.id) ? 'finished' : 'idle' });
+    alerts.observe(sessions);
+    return sessions.map((s) => s.id);
+  };
+  const DAY = 24 * 60 * 60 * 1000;
+  const turn = (id, lastTurn, lastPromptAt) => {
+    const file = writeDshSession(cacheDir, id, { lastPromptAt });
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    data.record.rows.turnBoundary.val.lastTurn = lastTurn;
+    fs.writeFileSync(file, JSON.stringify(data) + ' '.repeat(lastTurn));   // another size, so it is read anew
+  };
+  turn('days-old', 3, now - 3 * DAY);
+  turn('newest', 1, now - 1000);
+  turn('past-the-limit', 1, now - 2000);
+  assert.deepEqual(read(), ['newest']);
+  now += 5000;
+  turn('days-old', 4, now);
+  read(); read();
+  assert.deepEqual(alerts.latest().events.map((e) => [e.kind, e.session]), [['done', 'days-old']]);
+});
+
+// Tests run in the network sandbox, which allows no local connections, so
+// requests are handed to the server's handler directly.
+test('http /state?rev= returns unchanged keepalive on long-poll timeout, and puts small things right then', async (t) => {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({
+    providers: { claude: false, codex: false, dsh: true }, quota: { dsh: true }, proxy: { mode: 'off' }, updates: { autoCheck: false }, onboarded: true,
+  }));
+  const { CACHE_DIR } = await import('../src/sessions.mjs');
+  const { lastBalance } = await import('../src/deepseek-balance.mjs');
+  const { startStateServer } = await import('../src/http.mjs');
+  assert.ok(CACHE_DIR.startsWith(tmpDir));
+  fs.mkdirSync(CACHE_DIR, { recursive: true });
+  const asking = writeDshSession(CACHE_DIR, 'asking', { pending: 1, lastPromptAt: Date.now() });
+  assert.equal(lastBalance().state, 'loading');
+  const server = startStateServer(port);
+  server.emit('listening');   // the token is written once the port is held
+  t.after(() => { server.close(); setTimeout(() => process.exit(0), 50); });
+  const get = (url) => new Promise((resolve) => {
+    const token = fs.readFileSync(path.join(dataDir, 'token'), 'utf8').trim();
+    const req = Object.assign(new EventEmitter(), { url, method: 'GET', headers: { host: `127.0.0.1:${port}`, 'x-bridge-token': token } });
+    const res = Object.assign(new EventEmitter(), {
+      statusCode: 200, headers: {},
+      setHeader(k, v) { this.headers[k] = v; }, getHeader(k) { return this.headers[k]; },
+      writeHead(code) { this.statusCode = code; return this; },
+      end(body) { resolve({ status: this.statusCode, body: JSON.parse(String(body)) }); },
+    });
+    server.emit('request', req, res);
+  });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+
+  const first = await get('/state');
+  assert.equal(first.status, 200);
+  assert.ok(Array.isArray(first.body.sessions));
+  assert.equal(first.body.unchanged, undefined);
+
+  const keepalive = await get('/state?rev=' + first.body.rev);
+  assert.equal(keepalive.status, 200);
+  assert.equal(keepalive.body.rev, first.body.rev);
+  assert.equal(keepalive.body.unchanged, true);
+  assert.equal('sessions' in keepalive.body, false);
+
+  // A restart must not land on a number some page already holds.
+  assert.ok(first.body.rev > 1e12, '版本号要从启动时间数起，不能从 0');
+  // Since when something waits is put right when the poll runs out, though it wakes nobody by itself.
+  const later = new Date(Math.ceil(Date.now() / 1000) * 1000 + 60_000);
+  fs.utimesSync(asking, later, later);
+  const settled = await get('/state?rev=' + first.body.rev);
+  assert.equal(settled.body.sessions?.[0]?.updatedAt, later.getTime());
+  // No page has asked for /quota, yet the balance was looked up (here: as far as being offline).
+  assert.equal(lastBalance().state, 'offline', '余额要由后台自己定时问，不能靠面板页来取');
 });

@@ -1,9 +1,11 @@
 // Grok sessions: supports both Grok CLI (~/.grok/sessions/ + hooks) and
-// Grok Desktop (~/Library/Application Support/com.grokapp.grok-app/).
+// Grok Desktop (platform.mjs says where that keeps its data).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { grokDesktopData, resumeCommand } from './platform.mjs';
 import { windowOf } from './window.mjs';
+import { WAIT_KEEP_MS } from './status.mjs';
 
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const STALE_MS = 20 * 60 * 1000;
@@ -12,10 +14,7 @@ const TAIL_BYTES = 128 * 1024;
 const GROK_DESKTOP_BUNDLE = 'com.grokapp.desktop';
 
 const grokHome = () => process.env.FIRE_RING_GROK_HOME || path.join(os.homedir(), '.grok');
-const grokDesktopHome = () => process.env.FIRE_RING_GROK_DESKTOP_HOME
-  || path.join(os.homedir(), 'Library', 'Application Support', 'com.grokapp.grok-app');
-
-const shellQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
+const grokDesktopHome = () => process.env.FIRE_RING_GROK_DESKTOP_HOME || grokDesktopData();
 
 const cliCache = new Map();
 const desktopCache = new Map();
@@ -79,20 +78,26 @@ function parseGrokCliDir(dir, now) {
   } catch {
     return null;
   }
-  if (now - stat.mtimeMs > MAX_AGE_MS) return null;
+  if (now - stat.mtimeMs > WAIT_KEEP_MS) return null;
+  // After a day only one still waiting for the person stays.
+  const kept = (session) => (session.waiting || now - stat.mtimeMs <= MAX_AGE_MS ? session : null);
 
   const key = dir;
   const hit = cliCache.get(key);
   if (hit && hit.mtime === stat.mtimeMs && hit.size === stat.size) {
+    if (!hit.session) return null;
     const stale = hit.session.running && now - hit.mtime >= STALE_MS;
-    return { ...hit.session, running: hit.session.running && !stale, quietEnd: hit.session.quietEnd || stale, stale };
+    return kept({ ...hit.session, running: hit.session.running && !stale, quietEnd: hit.session.quietEnd || stale, stale });
   }
 
   const summary = readJson(summaryFile);
   const id = String(summary?.info?.id || path.basename(dir));
   const cwd = String(summary?.info?.cwd || '');
   const title = String(summary?.session_summary || '').trim();
-  if (title.startsWith('为下面这条用户消息起一个简短会话标题')) return null;
+  if (title.startsWith('为下面这条用户消息起一个简短会话标题')) {
+    cliCache.set(key, { mtime: stat.mtimeMs, size: stat.size, session: null });
+    return null;
+  }
 
   let turn = 'closed'; // open | closed | interrupted
   let waiting = false;
@@ -143,12 +148,10 @@ function parseGrokCliDir(dir, now) {
     quietEnd: turn === 'interrupted' || stale,
     stale,
     updatedAt: Math.max(updatedAt, stat.mtimeMs),
-    open: cwd
-      ? { kind: 'terminal', value: `cd ${shellQuote(cwd)} && grok --resume ${shellQuote(id)}` }
-      : { kind: 'terminal', value: `grok --resume ${shellQuote(id)}` },
+    open: { kind: 'terminal', value: resumeCommand('grok', id, cwd) },
   };
   cliCache.set(key, { mtime: stat.mtimeMs, size: stat.size, session });
-  return session;
+  return kept(session);
 }
 
 function readGrokCliSessions(now) {
@@ -174,15 +177,16 @@ function readGrokCliSessions(now) {
       const full = path.join(bPath, d.name);
       try {
         const stat = fs.statSync(full);
-        if (now - stat.mtimeMs <= MAX_AGE_MS) candidates.push({ dir: full, mtime: stat.mtimeMs });
+        if (now - stat.mtimeMs <= WAIT_KEEP_MS) candidates.push({ dir: full, mtime: stat.mtimeMs });
       } catch { /* ignore */ }
     }
   }
   candidates.sort((a, b) => b.mtime - a.mtime);
   const out = [];
-  for (const { dir } of candidates.slice(0, MAX_SESSIONS)) {
+  let listed = 0;
+  for (const { dir } of candidates) {
     const s = parseGrokCliDir(dir, now);
-    if (s) out.push(s);
+    if (s && (s.waiting || ++listed <= MAX_SESSIONS)) out.push(s);
   }
   return out;
 }
@@ -265,7 +269,7 @@ export function readGrokSessions(now = Date.now()) {
   }
 
   for (const [id, h] of liveHooks) {
-    if (now - h.updatedAt > MAX_AGE_MS) {
+    if (now - h.updatedAt > (h.waiting ? WAIT_KEEP_MS : MAX_AGE_MS)) {
       liveHooks.delete(id);
       continue;
     }
@@ -286,7 +290,7 @@ export function readGrokSessions(now = Date.now()) {
       stale,
       updatedAt: Math.max(h.updatedAt, base?.updatedAt || 0),
       open: base?.open || (cwd
-        ? { kind: 'terminal', value: `cd ${shellQuote(cwd)} && grok --resume ${shellQuote(id)}` }
+        ? { kind: 'terminal', value: resumeCommand('grok', id, cwd) }
         : { kind: 'app', value: GROK_DESKTOP_BUNDLE }),
     });
   }

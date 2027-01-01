@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { follow, forgetOthers, parseWhole } from './log-follow.mjs';
-import { stopShows } from './status.mjs';
+import { claudeDesktopSessionRoots, resumeCommand } from './platform.mjs';
+import { WAIT_KEEP_MS, stopShows } from './status.mjs';
 
 let DatabaseSync = null;
 try { ({ DatabaseSync } = await import('node:sqlite')); } catch { /* Node < 22.13 without unflagged sqlite */ }
@@ -27,26 +28,32 @@ const CODEX_DB = process.env.CODEX_HOME
 const MAX_AGE_MS = 24 * 60 * 60 * 1000; // 一天前的会话不放进列表
 const MAX_FILES = 24;
 // A task its usage limit stopped stays listed until after the reset, which for
-// a weekly limit can be a week away.
+// a weekly limit can be a week away; one with an unanswered question, 8 days.
 const HELD_AGE_MS = 8.5 * 24 * 60 * 60 * 1000;
 const HELD_TAIL_BYTES = 256 * 1024;
+const WAIT_TAIL_BYTES = 16 * 1024 * 1024;
 // A "running" session whose log has not moved for this long crashed or was
 // closed. It leaves the running list without counting as a completion.
 const STALE_MS = 20 * 60 * 1000;
-// Work left running in the background after a turn ends (a long build, a
-// check). Some never report back (a dev server), so after this long with
-// nothing written it no longer counts as running.
-const BACKGROUND_STALE_MS = 60 * 60 * 1000;
-// A background task counts as work for this long after it starts.
+// Work left running in the background after a turn ends still counts as running.
+// A command (a long build, a check) says nothing until it is done, and some never
+// are, so it counts for this long after it starts.
 const BACKGROUND_WORK_MS = 60 * 60 * 1000;
+// An agent sent off on its own keeps a log. The longest it was seen to go without
+// writing while busy is 20 minutes; past this it hit a limit or was closed.
+const AGENT_QUIET_MS = 30 * 60 * 1000;
+// What finished is reported, and moments later the conversation goes on about it:
+// one end, not two.
+const REPORTED_MS = 5_000;
+// Nothing written for this long: whatever ends now is not the turn that just ended.
+const JUST_NOW_MS = 60_000;
 // Commands meant to stay up (preview servers, watchers) are not work in progress.
-const STAYS_UP = /http\.server|\bserve\b|\bdev\b|--watch|\bwatch\b|tail -f|preview|vite|webpack-dev|nodemon/i;
+const STAYS_UP = /\b(npm|pnpm|yarn|bun) (run )?start\b|uvicorn|gunicorn|flask run|http\.server|\bserve\b|\bdev\b|--watch|\bwatch\b|tail -f|preview|vite|webpack-dev|nodemon/i;
 const CLAUDE_DESKTOP_BUNDLE = 'com.anthropic.claudefordesktop';
 
 // The desktop app keeps one metadata file per conversation, keyed by its own
 // local_ id. That id, not the transcript's, is what its deep link accepts.
-const DESKTOP_SESSIONS_ROOT = path.join(HOME, 'Library', 'Application Support', 'Claude', 'claude-code-sessions');
-const desktopFiles = new Map(); // file -> { mtime, entry }
+const desktopFiles = new Map(); // file -> { mtime, size, entry }
 
 function desktopSessionFiles(dir, depth = 0, out = []) {
   let entries;
@@ -67,13 +74,13 @@ function desktopSessionFiles(dir, depth = 0, out = []) {
 // refresh does, so that opening a conversation in the app clears it at once.
 function desktopSessions() {
   const next = new Map();
-  for (const file of desktopSessionFiles(DESKTOP_SESSIONS_ROOT)) {
+  for (const file of claudeDesktopSessionRoots().flatMap((root) => desktopSessionFiles(root))) {
     try {
-      const mtime = fs.statSync(file).mtimeMs;
+      const { mtimeMs: mtime, size } = fs.statSync(file);
       let known = desktopFiles.get(file);
-      if (!known || known.mtime !== mtime) {
+      if (!known || known.mtime !== mtime || known.size !== size) {
         const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-        known = { mtime, entry: { cli: raw.cliSessionId, id: raw.sessionId, title: raw.title, focused: raw.lastFocusedAt } };
+        known = { mtime, size, entry: { cli: raw.cliSessionId, id: raw.sessionId, title: raw.title, focused: raw.lastFocusedAt, archived: raw.isArchived === true } };
         desktopFiles.set(file, known);
       }
       if (known.entry.cli && known.entry.id) next.set(known.entry.cli, known.entry);
@@ -98,12 +105,44 @@ function linkToDesktop(session, desktopById) {
 }
 
 function settle(session, mtime) {
-  const limit = session.backgroundOnly ? BACKGROUND_STALE_MS : STALE_MS;
-  if (!session.running || Date.now() - mtime < limit) return session;
+  // Opened again lately, but the question in it is weeks old.
+  if (session.waiting && !stillWaits(session)) return { ...session, waiting: false };
+  if (!session.running || session.backgroundOnly || session.helped || Date.now() - mtime < STALE_MS) return session;
   return { ...session, running: false, quietEnd: true, stale: true };
 }
 
-const shellQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
+const agentWrites = new Map(); // an agent's log, or a folder of them -> { at: last write seen, looked }
+/** When the agents that log to `place` last wrote something; looks again only when what it knows is getting old. */
+function lastAgentWrite(place) {
+  const now = Date.now();
+  const known = agentWrites.get(place);
+  if (known && (now - known.at < STALE_MS || now - known.looked < 10_000)) return known.at;
+  let at = 0;
+  const look = (file, depth) => {
+    try {
+      const stat = fs.statSync(file);
+      if (stat.isDirectory()) { if (depth < 4) for (const name of fs.readdirSync(file)) look(path.join(file, name), depth + 1); }
+      else if (file.endsWith('.jsonl')) at = Math.max(at, stat.mtimeMs);
+    } catch {
+      /* not there yet, or gone */
+    }
+  };
+  look(place, 0);
+  agentWrites.set(place, { at, looked: now });
+  return at;
+}
+
+/** Counts what the conversation left running in the background, and the agents a long turn is waiting for. */
+function withBackground({ work, agentsIn, ...session }, mtime) {
+  const now = Date.now();
+  const wrote = (place) => now - lastAgentWrite(place) < AGENT_QUIET_MS;
+  if (session.running) return now - mtime >= STALE_MS && wrote(agentsIn) ? { ...session, helped: true } : session;
+  if (!work.length) return session;
+  const going = work.some(({ at, place, reported }) => (reported ? now - Math.max(reported, mtime) < REPORTED_MS
+    : now - at < (place ? AGENT_QUIET_MS : BACKGROUND_WORK_MS) || Boolean(place) && wrote(place)));
+  if (going) return { ...session, running: true, backgroundOnly: true, quietEnd: false, stop: null };
+  return { ...session, quietEnd: session.quietEnd || now - mtime > JUST_NOW_MS };
+}
 
 function walk(dir, out = [], depth = 0) {
   if (depth > 4) return out;
@@ -145,19 +184,35 @@ function recentFiles(root, limit = MAX_FILES, maxAge = MAX_AGE_MS) {
   return files.slice(0, limit);
 }
 
-function tailOf(file, size) {
-  const length = Math.min(size, HELD_TAIL_BYTES);
+function tailOf(file, size, most = HELD_TAIL_BYTES) {
+  const length = Math.min(size, most);
   const buffer = Buffer.alloc(length);
   const fd = fs.openSync(file, 'r');
   try { fs.readSync(fd, buffer, 0, length, size - length); } finally { fs.closeSync(fd); }
   return buffer;
 }
 
-const heldTails = new Map(); // file -> { mtime, size, hit }: whether its end mentions a limit
+const heldTails = new Map(); // file -> { mtime, size, hit }: whether its end mentions a limit or an unanswered question
 
-/** The logs to list: the recent ones, and older ones that may end at a usage limit (`held`). */
-function listedFiles(root, limitMark) {
-  const all = recentFiles(root, Infinity, HELD_AGE_MS);
+const stillWaits = ({ askedAt, updatedAt }) => Date.now() - (askedAt || updatedAt) <= WAIT_KEEP_MS;
+
+/** Whether the end of a log leaves a question for the person open; reads further back until that is plain. */
+function endsWaiting(kind, file, size) {
+  for (let length = HELD_TAIL_BYTES; ; length *= 4) {
+    const tail = tailOf(file, size, length);
+    if (kind.asks.some((mark) => tail.includes(mark))) {
+      const state = kind.start();
+      for (const line of tail.toString('utf8').split('\n')) kind.line(state, line);   // the first may be cut: not JSON, skipped
+      if (kind.waits(state)) return true;
+      if (kind.answered(state)) return false;
+    } else if (tail.includes(kind.reply)) return false;
+    if (length >= size || length >= WAIT_TAIL_BYTES) return false;
+  }
+}
+
+/** The logs to list: the recent ones, and older ones that may end at a usage limit or a question (`held`). */
+function listedFiles(kind, root, limitMark) {
+  const all = recentFiles(root, Infinity, HELD_AGE_MS).filter(({ file }) => !kind.never?.(file));
   const now = Date.now();
   const recent = all.filter((f) => now - f.mtime <= MAX_AGE_MS).slice(0, MAX_FILES);
   const older = all.slice(recent.length);
@@ -166,7 +221,7 @@ function listedFiles(root, limitMark) {
     if (!known || known.mtime !== mtime || known.size !== size) {
       let hit = false;
       try {
-        hit = tailOf(file, size).includes(limitMark);
+        hit = tailOf(file, size).includes(limitMark) || endsWaiting(kind, file, size);
       } catch {
         /* removed meanwhile */
       }
@@ -179,7 +234,8 @@ function listedFiles(root, limitMark) {
   for (const file of heldTails.keys()) if (file.startsWith(root) && !there.has(file)) heldTails.delete(file);
   return [...recent, ...held.map((f) => ({ ...f, held: true }))];
 }
-const stillHeld = (session) => session.stop?.reason === 'limit' && stopShows(session);
+const stillHeld = (session) => session.waiting && stillWaits(session)
+  || session.stop?.reason === 'limit' && stopShows(session);
 
 function textOf(content) {
   if (typeof content === 'string') return content;
@@ -241,6 +297,8 @@ const CODEX = {
     // request still unanswered. Positions are line numbers, so "later" is plain.
     position: 0,
     askedAt: -1,
+    askedCall: null,
+    askedTime: null,
     lastUserAt: -1,
     pendingApproval: null,
     // The latest turn ended with an error instead of an answer: { at, reason, resetsAt }.
@@ -248,11 +306,17 @@ const CODEX = {
     windows: [],   // the last limits reported, to tell when the used-up one resets
   }),
   line: codexLine,
+  waits: codexWaits,
+  answered: (s) => s.lastUserAt >= 0,
+  asks: ['"name":"request_user_input', 'approval_request"'],
+  never: (file) => codexHead(file).exec,
+  reply: '"role":"user"',
   result: codexResult,
 };
 
 export function parseCodex(file) {
-  return parseWhole(CODEX, file);
+  const session = parseWhole(CODEX, file);
+  return session?.agentOf ? null : session;
 }
 
 export const isUsageLimit = (error) => Boolean(error) && JSON.stringify(error.codex_error_info ?? '').includes('usage_limit');
@@ -314,16 +378,24 @@ function codexLine(s, line) {
         resetsAt: isUsageLimit(error) ? usedUpReset(s.windows, Date.parse(record.timestamp) || s.updatedAt) : null,
       };
     }
-    if (kind === 'turn_aborted') s.lastAborted = Math.max(s.lastAborted, ordinal);
-    if (typeof kind === 'string' && kind.endsWith('approval_request')) s.pendingApproval = record.payload.call_id || kind;
+    if (kind === 'turn_aborted') {
+      s.lastAborted = Math.max(s.lastAborted, ordinal);
+      s.lastUserAt = s.position;   // stopping it puts its question away too
+    }
+    if (typeof kind === 'string' && kind.endsWith('approval_request')) {
+      s.pendingApproval = record.payload.call_id || kind;
+      s.askedTime = s.updatedAt;
+    }
     if (kind === 'task_complete' || kind === 'turn_aborted') s.pendingApproval = null;
     return;
   }
   if (record.type === 'response_item' && record.payload) {
     const item = record.payload;
-    if (item.type === 'function_call' && String(item.name || '').startsWith('request_user_input')) s.askedAt = s.position;
+    if (item.type === 'function_call' && String(item.name || '').startsWith('request_user_input')) {
+      Object.assign(s, { askedAt: s.position, askedCall: item.call_id, askedTime: s.updatedAt });
+    }
     // The synchronous form returns the answer itself; the async one only says it was sent.
-    if (item.type === 'function_call_output' && s.askedAt > s.lastUserAt && !String(item.output || '').includes('"accepted"')) s.lastUserAt = s.position;
+    if (item.type === 'function_call_output' && item.call_id === s.askedCall && s.askedAt > s.lastUserAt && !String(item.output || '').includes('"accepted"')) s.lastUserAt = s.position;
     if (item.type === 'function_call_output' && s.pendingApproval && item.call_id === s.pendingApproval) s.pendingApproval = null;
     // Any later message from the person answers it, including the reply
     // Codex records when an option is picked (<send_user_message_question_reply>).
@@ -339,13 +411,20 @@ function codexLine(s, line) {
   }
 }
 
+function codexWaits(s) {
+  return s.askedAt > s.lastUserAt || s.pendingApproval !== null;
+}
+
 function codexResult(s, file) {
-  const { meta, title, lastStart, lastComplete, lastAborted, updatedAt, askedAt, lastUserAt, pendingApproval, stop } = s;
+  const { meta, title, lastStart, lastComplete, lastAborted, updatedAt, stop } = s;
   if (!meta) return null;
   // Codex runs internal review/subagent threads through the same log format;
   // they are not conversations the user started.
   const source = meta.source && typeof meta.source === 'object' ? meta.source : {};
   const threadSource = String(meta.thread_source || '');
+  // An agent a conversation sent off: not listed, but while it works, so does that conversation.
+  const parent = source.subagent?.thread_spawn?.parent_thread_id;
+  if (parent) return { id: String(meta.id || ''), agentOf: String(parent), running: lastStart > Math.max(lastComplete, lastAborted), done: lastComplete > lastAborted && !stop };
   if (source.subagent || threadSource.startsWith('guardian') || threadSource === 'subagent') return null;
   // `codex exec` runs started by another program (e.g. Claude Code asking Codex
   // for one image): each is a step of that program's task, which shows its own
@@ -366,21 +445,22 @@ function codexResult(s, file) {
     title: title || (cwd ? path.basename(cwd) : 'Codex 会话'),
     project: cwd,
     cwd,
-    running,
-    waiting: askedAt > lastUserAt || pendingApproval !== null,
+    running: running && !codexWaits(s),   // it may still say a word after asking
+    waiting: codexWaits(s),
+    askedAt: codexWaits(s) ? s.askedTime : null,
     updatedAt,
     open: { kind: 'url', value: 'codex://threads/' + id },
     threadRoot: meta.session_id ? String(meta.session_id) : undefined,
   };
 }
 
-// Codex Desktop lists the threads that finished while you were elsewhere and
-// drops each one from that list once you open it. Newer builds (merged into
+// Codex Desktop puts every thread that finishes on its unread list and drops it
+// from there once you look at it. Newer builds (merged into
 // ChatGPT.app) store this in .codex-global-state.sqlite instead of .json.
 const CODEX_STATE_DIR = process.env.CODEX_HOME || path.join(HOME, '.codex');
 const CODEX_STATE_DB = path.join(CODEX_STATE_DIR, '.codex-global-state.sqlite');
 const CODEX_STATE_FILE = path.join(CODEX_STATE_DIR, '.codex-global-state.json');
-let codexRead = { key: '', missingSqliteKey: '', mtime: -1, unread: null };
+const codexRead = { key: '', missingSqliteKey: '', mtime: -1, unread: null };
 
 function statSafe(file) {
   try { return fs.statSync(file); } catch { return null; }
@@ -414,6 +494,17 @@ function readCodexStateFromSqlite(dbFile) {
   }
 }
 
+// A thread was opened when it is seen to leave the list. One that was never on it
+// says nothing (it finished in a terminal or an editor, or as you watched), and
+// neither does the time of the file, which holds all the app's other settings too.
+function takeUnread(cache, key, unread, mtime) {
+  const source = key.split(':')[0];
+  cache.openedAt ??= new Map();
+  if (cache.unread && cache.source === source) for (const id of cache.unread) if (!unread?.has(id)) cache.openedAt.set(id, mtime);
+  for (const id of unread || []) cache.openedAt.delete(id);
+  Object.assign(cache, { key, source, unread, mtime });
+}
+
 export function readCodexGlobalReadState(dbFile = CODEX_STATE_DB, jsonFile = CODEX_STATE_FILE, cache = codexRead) {
   const dbStat = statSafe(dbFile);
   const walStat = dbStat ? statSafe(dbFile + '-wal') : null;
@@ -427,10 +518,8 @@ export function readCodexGlobalReadState(dbFile = CODEX_STATE_DB, jsonFile = COD
     if (key !== cache.missingSqliteKey) {
       const res = readCodexStateFromSqlite(dbFile);
       if (res.status === 'ok') {
-        cache.key = key;
+        takeUnread(cache, key, res.unread, dbMtime);
         cache.missingSqliteKey = '';
-        cache.mtime = dbMtime;
-        cache.unread = res.unread;
         return cache;
       }
       if (res.status === 'missing') {
@@ -447,18 +536,12 @@ export function readCodexGlobalReadState(dbFile = CODEX_STATE_DB, jsonFile = COD
     try {
       const raw = JSON.parse(fs.readFileSync(jsonFile, 'utf8'));
       const unread = extractCodexUnread(raw['electron-thread-read-state-v1']);
-      cache.key = key;
-      cache.mtime = jsonStat.mtimeMs;
-      cache.unread = unread;
+      takeUnread(cache, key, unread, jsonStat.mtimeMs);
     } catch {
       /* being rewritten; keep what we had */
     }
   }
   return cache.unread ? cache : null;
-}
-
-function codexReadState() {
-  return readCodexGlobalReadState();
 }
 
 // A conversation opened after the limit was used up is refused without ever
@@ -491,17 +574,46 @@ function accountReset({ id, stop }) {
   return resetsAt;
 }
 
+const codexHeads = new Map(); // file -> what its very start says: whose log it is, and whether another program ran it
+function codexHead(file) {
+  if (!codexHeads.has(file)) {
+    const head = Buffer.alloc(4096);
+    try {
+      const fd = fs.openSync(file, 'r');
+      try { fs.readSync(fd, head, 0, head.length, 0); } finally { fs.closeSync(fd); }
+    } catch {
+      return {};   // removed meanwhile
+    }
+    const text = head.toString('utf8');
+    if (!text.includes('"session_meta"')) return {};   // just made, still empty
+    codexHeads.set(file, { id: (text.match(/"id":"([^"]+)"/) || text.match(/"session_id":"([^"]+)"/))?.[1], exec: /"originator":"codex_exec"|"source":"exec"/.test(text) });
+  }
+  return codexHeads.get(file);
+}
+
 export function readCodexSessions() {
   const out = [];
   const names = codexTitleCache.map;
-  const files = listedFiles(CODEX_ROOT, 'usage_limit');
+  const files = listedFiles(CODEX, CODEX_ROOT, 'usage_limit');
+  const newer = files.some((f) => f.held) ? recentFiles(CODEX_ROOT, Infinity, HELD_AGE_MS) : [];
   forgetOthers(CODEX, files);
+  const agentOf = new Map();   // an agent's own id -> who sent it
+  const helped = new Set();    // conversations with an agent at work
+  const brokeOff = new Map();  // conversations with one that stopped before it was done -> when
   for (const { file, mtime, size, held } of files) {
     let session = follow(CODEX, file, mtime, size);
+    if (session?.agentOf) {
+      agentOf.set(session.id, session.agentOf);
+      if (session.running && Date.now() - mtime < AGENT_QUIET_MS) helped.add(session.agentOf);
+      else if (session.running || !session.done) brokeOff.set(session.agentOf, Math.max(mtime, brokeOff.get(session.agentOf) || 0));
+      continue;
+    }
     if (session?.stop?.reason === 'limit' && !session.stop.resetsAt) {
       session = { ...session, stop: { ...session.stop, resetsAt: accountReset(session) } };
     }
     if (!session || (held && !stillHeld(session))) continue;
+    // An old log of a conversation that went on in another one says nothing any more.
+    if (held && newer.some((f) => f.mtime > mtime && codexHead(f.file).id === session.id)) continue;
     const known = names.get(session.id);
     if (known && known.source && String(known.source).startsWith('guardian')) continue;
     if (known && known.name) session = { ...session, title: known.name };
@@ -514,11 +626,17 @@ export function readCodexSessions() {
     const previous = byId.get(session.id);
     if (!previous || session.mtime > previous.mtime) byId.set(session.id, session);
   }
-  // A thread off the unread list has been opened; the list's last write is the
-  // latest moment that could have happened.
-  const read = codexReadState();
+  // An agent may have been sent by another agent: it counts for the conversation at the top.
+  for (const id of helped) if (agentOf.has(id)) helped.add(agentOf.get(id));
+  for (const [id, at] of brokeOff) if (agentOf.has(id)) brokeOff.set(agentOf.get(id), Math.max(at, brokeOff.get(agentOf.get(id)) || 0));
+  for (const session of byId.values()) {
+    if (session.stop || session.running) continue;
+    if (helped.has(session.id)) Object.assign(session, { running: true, backgroundOnly: true, quietEnd: false, stale: false });
+    else if (brokeOff.get(session.id) > session.mtime) session.quietEnd = true;   // not done, just over
+  }
+  const openedAt = readCodexGlobalReadState()?.openedAt;
   return [...byId.values()].map(({ mtime, ...rest }) =>
-    read && !read.unread.has(rest.id) ? { ...rest, viewedAt: read.mtime } : rest);
+    openedAt?.has(rest.id) ? { ...rest, viewedAt: openedAt.get(rest.id) } : rest);
 }
 
 /* ── Claude Code ───────────────────────────────────────────────────── */
@@ -526,8 +644,12 @@ export function readCodexSessions() {
 // Tools that stop a turn until the person answers: a question to choose from,
 // or a plan to approve. While one is unanswered the session waits on them.
 const ASKS_USER = new Set(['AskUserQuestion', 'ExitPlanMode']);
-// The desktop app's end-of-turn box; `blocked` marks the session as waiting on them.
+// The desktop app's end-of-turn box. A question in it (`ask`) waits for an answer,
+// whether or not the work can go on without one (`blocked`).
 const WRAP_UP = 'mcp__ccd_turn__wrap_up';
+// Tools that send agents off on their own; what each answers when they went.
+const SENDS_AGENTS = new Set(['Agent', 'Task', 'Workflow', 'SendMessage']);
+const AGENT_SENT = /^Async agent launched[\s\S]*?\bagentId: ([A-Za-z0-9_-]+)|"resumedAgentId":"([A-Za-z0-9_-]+)"|^Workflow launched in background\. Task ID: ([A-Za-z0-9_-]+)/;
 
 const CLAUDE = {
   name: 'claude',
@@ -539,20 +661,30 @@ const CLAUDE = {
     customTitle: '',
     entrypoint: '',
     turn: 'closed', // open | closed | interrupted
+    turns: 0,         // how many were started
+    messageId: '',    // the reply being written
     updatedAt: 0,
     limitedUntil: 0, // a usage limit refused the last request until then
     stop: null,      // the latest turn ended with an error: { at, reason, resetsAt }
     pendingAsk: null, // a question or plan approval nobody has answered yet
-    blockedOnUser: false, // the turn ended asking for a decision
-    background: new Map(), // background task id -> when it started, until reported done
+    asked: 0,         // the turn whose end-of-turn box asked them something still unanswered
+    askedAt: null,    // when the open question was put
+    answered: false,  // whether they, or a box without a question, settled any yet
+    background: new Map(), // background task id -> { at: started, agent / folder: where its agents log, reported }
     backgroundCalls: new Map(), // tool call id -> when it asked to run in the background
+    agentCalls: new Set(),      // tool calls that may send an agent off
   }),
   line: claudeLine,
+  waits: claudeWaits,
+  answered: (s) => s.answered,
+  asks: [...ASKS_USER, WRAP_UP],
+  reply: '"kind":"human"',
   result: claudeResult,
 };
 
 export function parseClaude(file) {
-  return parseWhole(CLAUDE, file);
+  const session = parseWhole(CLAUDE, file);
+  return session && withBackground(session, fs.statSync(file).mtimeMs);
 }
 
 function claudeLine(s, line) {
@@ -561,7 +693,12 @@ function claudeLine(s, line) {
   // A finished background task is reported by a <task-notification>, written
   // as a user message, a queued command or a queue entry depending on timing.
   if (line.includes('task-notification')) {
-    for (const note of line.matchAll(/<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]+)<\/task-id>/g)) s.background.delete(note[1]);
+    const queued = line.startsWith('{"type":"queue-operation"');
+    for (const [, id] of line.matchAll(/<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]+)<\/task-id>/g)) {
+      const task = s.background.get(id);
+      if (task && queued) task.reported ??= Date.parse(line.match(/"timestamp":"([^"]+)"/)?.[1]) || Date.now();
+      else s.background.delete(id);
+    }
   }
   let record;
   try {
@@ -575,7 +712,8 @@ function claudeLine(s, line) {
     if (s.sessionId) {
       s.background.clear();
       s.backgroundCalls.clear();
-      Object.assign(s, { turn: 'closed', stop: null, limitedUntil: 0, pendingAsk: null, blockedOnUser: false });
+      s.agentCalls.clear();
+      Object.assign(s, { turn: 'closed', stop: null, limitedUntil: 0, pendingAsk: null, asked: 0, askedAt: null });
     }
     s.sessionId = record.sessionId;
   }
@@ -587,6 +725,7 @@ function claudeLine(s, line) {
   if (record.entrypoint) s.entrypoint = record.entrypoint;
   if (record.type === 'custom-title' && record.customTitle) s.customTitle = record.customTitle;
   if (record.isSidechain || !record.message) return;
+  if (record.type === 'user' && isReply(record)) Object.assign(s, { asked: 0, answered: true });
 
   // Transcripts carry many bookkeeping records (attachments, snapshots,
   // titles). Only user and assistant messages move the turn.
@@ -600,18 +739,25 @@ function claudeLine(s, line) {
   } else if (record.type === 'assistant') {
     s.limitedUntil = 0;
     s.stop = null;
-    // A new turn after the one that asked: whoever started it (you, or a
-    // message from another Claude session), the question is no longer open.
-    if (s.turn === 'closed') s.blockedOnUser = false;
+    // The parts of one reply are separate records, each already saying how it ends.
+    const { id } = record.message;
+    if (s.turn !== 'open' && !(id && id === s.messageId)) s.turns += 1;
+    s.messageId = id || '';
     const content = Array.isArray(record.message.content) ? record.message.content : [];
     for (const part of content) {
       if (!part || part.type !== 'tool_use') continue;
       if (part.name === 'TaskStop' && part.input && part.input.task_id) s.background.delete(String(part.input.task_id));
-      if (part.input && part.input.run_in_background === true && !STAYS_UP.test(String(part.input.command || ''))) {
+      if (SENDS_AGENTS.has(part.name)) s.agentCalls.add(part.id);
+      else if (part.input && String(part.input.run_in_background) === 'true' && !STAYS_UP.test(String(part.input.command || ''))) {
         s.backgroundCalls.set(part.id, Date.parse(record.timestamp) || Date.now());
       }
-      if (ASKS_USER.has(part.name)) s.pendingAsk = part.id;
-      if (part.name === WRAP_UP && part.input && part.input.blocked === true) s.blockedOnUser = true;
+      if (ASKS_USER.has(part.name)) Object.assign(s, { pendingAsk: part.id, askedAt: s.updatedAt });
+      if (part.name === WRAP_UP && part.input) {
+        // A box without a question takes back one from the same turn, not from an
+        // earlier one: work that finished in the background is no answer.
+        if (part.input.blocked === true || String(part.input.ask || '').trim()) Object.assign(s, { asked: s.turns, askedAt: s.updatedAt });
+        else if (s.asked === s.turns) Object.assign(s, { asked: 0, answered: true });
+      }
     }
     const stop = record.message.stop_reason;
     const moreToCome = stop === 'tool_use' || stop === 'pause_turn'
@@ -620,31 +766,60 @@ function claudeLine(s, line) {
   } else if (record.type === 'user' && !record.isMeta) {
     const parts = Array.isArray(record.message.content) ? record.message.content : [];
     const results = parts.filter((part) => part && part.type === 'tool_result');
-    if (s.pendingAsk && results.some((part) => part.tool_use_id === s.pendingAsk)) s.pendingAsk = null;
+    if (s.pendingAsk && results.some((part) => part.tool_use_id === s.pendingAsk)) Object.assign(s, { pendingAsk: null, asked: 0, answered: true });
     // "Command running in background with ID: x" starts one; a
     // <task-notification> carrying <task-id>x</task-id> reports it finished.
     // Only a call that asked to run in the background starts one, not any
     // output that happens to quote the message.
     for (const part of results) {
+      if (s.agentCalls.delete(part.tool_use_id)) {
+        const text = textOf(part.content);
+        const [, agent, again, flow] = text.match(AGENT_SENT) || [];
+        if (agent || again || flow) s.background.set(agent || again || flow, { at: s.updatedAt, agent: agent || again, folder: text.match(/^Transcript dir: (.+)$/m)?.[1].trim() });
+        continue;
+      }
       if (!s.backgroundCalls.has(part.tool_use_id)) continue;
       const started = textOf(part.content).match(/running in background with ID: ([A-Za-z0-9_-]+)/);
-      if (started) s.background.set(started[1], s.backgroundCalls.get(part.tool_use_id));
+      if (started) s.background.set(started[1], { at: s.backgroundCalls.get(part.tool_use_id) });
     }
-    if (!results.length) s.blockedOnUser = false;   // a new message from the person is their answer
     const text = textOf(record.message.content).replace(/\s+/g, ' ').trim();
     if (text.startsWith('[Request interrupted')) {
       s.turn = 'interrupted';
     } else if (!text.startsWith('<command-') && !text.startsWith('<local-command')) {
       // Local slash commands write a user record but never start a turn.
+      if (s.turn !== 'open') s.turns += 1;
       s.turn = 'open';
     }
     if (!s.title && text && !text.startsWith('<')) s.title = text.slice(0, 80);
   }
 }
 
+// Waiting on the person: an open question, or a turn that ended asking them something.
+function claudeWaits(s) {
+  // One from an earlier turn stays open while a report from the background is dealt with.
+  return claudeAsks(s) || (s.asked > 0 && (s.turn === 'closed' || s.asked !== s.turns));
+}
+function claudeAsks(s) {
+  return s.turn === 'open' && s.pendingAsk !== null;
+}
+
+/**
+ * Whether a user record is someone's reply: a message from the person, or from
+ * another Claude session working with this one. Reports of background work,
+ * local commands and a summary of what was said so far answer nothing.
+ */
+function isReply({ isMeta, isCompactSummary, origin, message }) {
+  if (isCompactSummary) return false;
+  if (Array.isArray(message.content) && message.content.some((part) => part && part.type === 'tool_result')) return false;
+  if (origin && origin.kind) return origin.kind !== 'task-notification';
+  const text = textOf(message.content).trimStart();
+  if (isMeta) return text.startsWith('Another Claude session');
+  return !/^<(task-notification|scheduled-task|command-|local-command)/.test(text);
+}
+
 function claudeResult(s, file) {
   if (s.lines === 0) return null;
-  const { cwd, title, customTitle, entrypoint, turn, updatedAt, limitedUntil, stop, pendingAsk, blockedOnUser, background } = s;
+  const { cwd, title, customTitle, entrypoint, turn, updatedAt, limitedUntil, stop, background } = s;
   // The file's name is the conversation's own id. A fork nobody has written in yet
   // still carries the original's id on every line: none of those turns are its own.
   const sessionId = path.basename(file, '.jsonl');
@@ -652,17 +827,17 @@ function claudeResult(s, file) {
 
   const open = entrypoint === 'claude-desktop'
     ? { kind: 'app', value: CLAUDE_DESKTOP_BUNDLE }
-    : { kind: 'terminal', value: `cd ${shellQuote(cwd)} && claude --resume ${shellQuote(sessionId)}` };
+    : { kind: 'terminal', value: resumeCommand('claude', sessionId, cwd) };
 
   // A message that arrives while the limit holds is never answered: not running.
   const blocked = turn === 'open' && limitedUntil > Date.now();
-  // Waiting on the person: an open question, or a turn that ended asking for a decision.
-  const asking = turn === 'open' && pendingAsk !== null;
-  const waitingOnUser = asking || (turn === 'closed' && blockedOnUser);
-  // The turn is over but work it started is still running in the background.
-  const now = Date.now();
-  const busy = [...background.values()].some((startedAt) => now - startedAt < BACKGROUND_WORK_MS);
-  const backgroundOnly = turn !== 'open' && busy && !waitingOnUser;
+  const asking = claudeAsks(s);
+  const waitingOnUser = claudeWaits(s);
+  // The turn may be over while work it started still runs in the background: withBackground() looks.
+  const agentsIn = path.join(file.slice(0, -'.jsonl'.length), 'subagents');
+  const work = copied ? [] : [...background.values()].map(({ at, reported, agent, folder }) => ({
+    at, reported, place: folder || (agent && path.join(agentsIn, 'agent-' + agent + '.jsonl')),
+  }));
   return {
     id: sessionId,
     provider: 'claude',
@@ -670,12 +845,16 @@ function claudeResult(s, file) {
     title: customTitle || title || (cwd ? path.basename(cwd) : 'Claude 会话'),
     project: cwd,
     cwd,
-    running: !copied && ((turn === 'open' && !blocked && !asking) || backgroundOnly),
-    quietEnd: copied || (turn === 'interrupted' && !backgroundOnly) || blocked,
+    running: !copied && turn === 'open' && !blocked && !asking,
+    quietEnd: copied || turn === 'interrupted' || blocked,
     // Cut short by an error, and nothing has started it again since.
-    stop: stop && !copied && !backgroundOnly && (turn === 'interrupted' || blocked) ? stop : null,
-    backgroundOnly: backgroundOnly && !copied,
+    stop: stop && !copied && (turn === 'interrupted' || blocked) ? stop : null,
+    backgroundOnly: false,
+    work,
+    agentsIn,
     waiting: waitingOnUser && !copied,
+    // Kept through the turns that go on around it, so a question put aside stays aside.
+    askedAt: (s.pendingAsk !== null || s.asked > 0) && !copied ? s.askedAt : null,
     updatedAt,
     open,
   };
@@ -683,13 +862,13 @@ function claudeResult(s, file) {
 
 export function readClaudeSessions() {
   const out = [];
-  const files = listedFiles(CLAUDE_ROOT, 'rate_limit_info');
+  const files = listedFiles(CLAUDE, CLAUDE_ROOT, 'rate_limit_info');
   const desktopById = desktopSessions();
   forgetOthers(CLAUDE, files);
   for (const { file, mtime, size, held } of files) {
     const session = follow(CLAUDE, file, mtime, size);
-    if (!session || (held && !stillHeld(session))) continue;
-    out.push({ ...linkToDesktop(settle(session, mtime), desktopById), updatedAt: session.updatedAt || mtime });
+    if (!session || (held && !stillHeld(session)) || desktopById.get(session.id)?.archived) continue;
+    out.push({ ...linkToDesktop(settle(withBackground(session, mtime), mtime), desktopById), updatedAt: session.updatedAt || mtime });
   }
   return out;
 }

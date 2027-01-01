@@ -12,12 +12,13 @@ import { readCodexSessions, readClaudeSessions, primeCodexTitles } from './provi
 import { readAntigravitySessions } from './provider-antigravity.mjs';
 import { readCursorSessions, recordCursorHook } from './provider-cursor.mjs';
 import { readGrokSessions, recordGrokHook } from './provider-grok.mjs';
-import { createTracker, FINISHED_KEEP_MS, hideExhausted, openedSince, resumeUrl, statusOf, stopShows } from './status.mjs';
+import { createTracker, hideExhausted, openedSince, resumeUrl, statusOf, stopShows } from './status.mjs';
 import { connectedQuota, exhaustedProviders, readQuota } from './quota.mjs';
 import { createAlerts } from './alerts.mjs';
 import { createTasks, parseTaskText } from './tasks.mjs';
 import { dshIsFrontmost } from './focus.mjs';
 import { currentSessionId } from './store.mjs';
+import { proofOf } from './hello.mjs';
 import { DATA_DIR, PROVIDER_IDS, PLUGIN_TOKEN_FILE, STATE_FILE, TASK_INTERVALS, TOKEN_FILE, VERSION, normalizeAlerts, writeSecret, normalizeTaskPrefs, readConfig, resetPreferences, validProxyUrl, writeConfig } from './config.mjs';
 import { buildDiagnostics } from './diagnostics.mjs';
 import { currentRoute } from './egress.mjs';
@@ -26,7 +27,8 @@ import {
   connectCursorHooks, connectDeepSeek, connectGrokHooks, detectTools,
   disconnectCursorHooks, disconnectDeepSeek, disconnectGrokHooks, syncDeepSeekPlugin,
 } from './integrations.mjs';
-import { deleteKey, hasKey, lastBalance, refreshBalanceNow, saveKey, validKeyShape } from './deepseek-balance.mjs';
+import { deepseekBalance, deleteKey, hasKey, lastBalance, refreshBalanceNow, saveKey, validKeyShape } from './deepseek-balance.mjs';
+import { WINDOWS } from './platform.mjs';
 
 // Small JSON bodies keep private inputs out of URLs.
 function readJsonBody(req, limit = 2048, { destroyOnLimit = true } = {}) {
@@ -87,12 +89,14 @@ function readState() {
     peekSeconds: validPeekSeconds(raw.peekSeconds) ? raw.peekSeconds : PEEK_SECONDS_DEFAULT,
     fullscreen: pick(raw.fullscreen, NOTCH_CHOICES.fullscreen),
     finishedAt: raw.finishedAt && typeof raw.finishedAt === 'object' ? raw.finishedAt : {},
-    // 手动清掉的「等你」：id -> 清除时这条对话的最后更新时间。对话有新动静就失效。
+    // 手动清掉的「等你」：id -> 清掉的是哪一次提问（见 askOf）。之后再问一次会重新显示。
     ignoredWaiting: raw.ignoredWaiting && typeof raw.ignoredWaiting === 'object' ? raw.ignoredWaiting : {},
     // 额度用尽、在等重置的工具：重置时提醒一次。
     waitingReset: raw.waitingReset && typeof raw.waitingReset === 'object' ? raw.waitingReset : {},
     // 手动清掉的「待续」：id -> 那次停下的时间。之后再停一次会重新显示。
     clearedStops: raw.clearedStops && typeof raw.clearedStops === 'object' ? raw.clearedStops : {},
+    // 每个工具：这个时间以后没再有过动静的对话，问过你的也不算「等你」，见 startListening。
+    askedFrom: raw.askedFrom && typeof raw.askedFrom === 'object' ? raw.askedFrom : {},
   };
 }
 
@@ -119,14 +123,15 @@ function writeState(next) {
 // read by this account only.
 //
 // The main token is new on every start and is written only once this bridge
-// holds the port. A program of another account that grabs the port while the
-// bridge is down may collect what the app sends it, but that token is already
-// dead: the next bridge to start uses a new one. The app, its pages and the hook
-// relay read the file, so they follow along.
+// holds the port. While the bridge is down, a program of another account may sit
+// on the port, so nobody sends anything there before knowing it is ours: the app
+// and its pages wait for the bridge the app itself started, and the hook relay
+// asks /hello for a proof only this bridge can give.
 //
 // The DeepSeek Harness plugin cannot read files; its token is written into the
 // plugin when it is installed, so it stays the same and may do only what the
-// plugin needs (PLUGIN_PATHS), seeing no sessions or tasks.
+// plugin needs (PLUGIN_PATHS), seeing no sessions or tasks. It sends no more than
+// conversation ids, so it does not ask for the proof.
 function privateDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   try { fs.chmodSync(DATA_DIR, 0o700); } catch { /* keep going with what we have */ }
@@ -166,6 +171,8 @@ export function startStateServer(port = STATE_PORT) {
   let dshLive = null;     // { at, running: Set, pending: Set }
   const LIVE_FRESH_MS = 15_000;
   const liveDsh = () => (dshLive && Date.now() - dshLive.at < LIVE_FRESH_MS ? dshLive : null);
+  // 插件断了（合盖、DeepSeek Harness 没开）只是暂时问不到，不等于你回答了：这条对话在那之后没有新动静，就当还在等。
+  const asksLive = (s) => Boolean(dshLive?.pending.has(s.id)) && (liveDsh() !== null || s.updatedAt <= dshLive.at);
   const pendingInteractions = new Map(); // reported by the DSH plugin
   const rejectedOrigins = new Map();   // key -> { at, count }
 
@@ -179,7 +186,8 @@ export function startStateServer(port = STATE_PORT) {
 
   const alerts = createAlerts({
     quotas: () => connectedQuota(),
-    deepseekBalance: () => lastBalance(),
+    // 余额只有问了 DeepSeek 才知道，面板关着时没有页面来取，所以由这里带着问（它自己限着 10 分钟一次）。不显示余额时不联网。
+    deepseekBalance: () => (readConfig().quota.dsh ? deepseekBalance() : lastBalance()),
     waitingReset: state.waitingReset,
     onWaitingReset: (waitingReset) => {
       state = { ...state, waitingReset };
@@ -194,60 +202,74 @@ export function startStateServer(port = STATE_PORT) {
   let demo = { seq: 0, kind: null };   // 设置里「试一下」让刘海弹出的演示
 
   let snapshot = [];
-  let revision = 0;
+  // 每次启动都从不同的数数起：不然重启前后恰好同号，页面会以为手上的就是最新的。
+  let revision = Date.now();
   let fingerprint = '';
   const waiters = new Set();
 
   // The surfaces long-poll: a held request is answered the moment anything they
-  // show changes, so a change never waits for the next poll.
-  function publish() {
+  // show changes, so a change never waits for the next poll. What only shifts a
+  // little (since when something waits) goes along, or with `settle` at the
+  // latest when a poll runs out. Returns whether there was anything new.
+  let published = '';
+  function publish({ settle = false } = {}) {
     const shown = snapshot
-      .map((s) => [s.id, s.status, s.title, s.project, s.finishedAt, s.lastPromptAt, s.open?.value, s.resume])
+      .map((s) => [s.id, s.status, s.title, s.project, s.finishedAt, s.lastPromptAt, s.open?.value, s.resume, s.backgroundOnly])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
     const cfg = readConfig();
-    const next = JSON.stringify([notchPrefs(state), updateBadge(), cfg.providers, cfg.quota, cfg.quotaOrder, cfg.theme,
+    const next = JSON.stringify([notchPrefs(state), updateBadge(), cfg.providers, cfg.quota, cfg.quotaOrder, cfg.theme, cfg.alerts.muted,
       alerts.latest().seq, demo.seq, shown, tasks.view(), cfg.tasks]);
-    if (next === fingerprint) return;
+    if (next === fingerprint && !(settle && JSON.stringify(snapshot) !== published)) return false;
     fingerprint = next;
+    published = JSON.stringify(snapshot);
     revision += 1;
     for (const wake of [...waiters]) wake();
+    return true;
   }
 
   // A short summary of the update state, so the menu panel can show a badge
   // without asking separately.
   function updateBadge() {
     const u = updateStatus();
+    // 线路用不了就一直检查不了更新，不说的话你不会知道。
+    if (u.phase === 'error' && currentRoute().error) return { phase: 'blocked', version: '' };
     return ['available', 'downloading', 'ready'].includes(u.phase) && u.latest
       ? { phase: u.phase, version: u.latest.version }
       : null;
+  }
+
+  function ignoreAsk(s) {
+    state = { ...state, ignoredWaiting: { ...state.ignoredWaiting, [s.id]: askOf(s) } };
+    writeState(state);
+  }
+  // 是哪一次提问：知道提问时间的看那个时间，不知道的看这条对话最后一次有动静的时间。
+  const askOf = (s) => s.askedAt ?? (s.waitingRaw ? s.updatedAt ?? null : undefined);
+
+  // 第一次接上一个工具（或从 0.4.4 升级上来）时，已经一天没动静的旧提问不翻出来：那时你多半早就看过、不管了。
+  // 看的是多久没动静，不是哪天问的：0.4.4 就按这个列，它本来列着的「等你」升级后都要在。DeepSeek 报的是它界面上此刻在等的，不用管。
+  function startListening(providers) {
+    const added = PROVIDER_IDS.filter((id) => id !== 'dsh' && providers[id] && !(id in state.askedFrom));
+    if (!added.length) return;
+    const from = Date.now() - 24 * 60 * 60_000;
+    state = { ...state, askedFrom: { ...state.askedFrom, ...Object.fromEntries(added.map((id) => [id, from])) } };
+    writeState(state);
   }
 
   function decorate() {
     const now = Date.now();
     const staleBefore = now - PENDING_INTERACTION_TTL_MS;
     for (const [id, at] of pendingInteractions) if (at < staleBefore) pendingInteractions.delete(id);
-    const activeIds = new Set(snapshot.map((s) => s.id));
-    const ignoreCutoff = now - FINISHED_KEEP_MS;
-    let ignoredPruned = false;
-    for (const [id, ts] of Object.entries(state.ignoredWaiting)) {
-      if (!activeIds.has(id) && typeof ts === 'number' && ts > 0 && ts < ignoreCutoff) ignoredPruned = true;
-    }
-    if (ignoredPruned) {
-      const next = Object.fromEntries(
-        Object.entries(state.ignoredWaiting).filter(([id, ts]) => !(!activeIds.has(id) && typeof ts === 'number' && ts > 0 && ts < ignoreCutoff)),
-      );
-      state = { ...state, ignoredWaiting: next };
-      writeState(state);
-    }
     for (const s of snapshot) {
       // 原始的「等你」判断只算一次存下来；decorate 可能在同一份数据上再跑。
-      if (s.provider === 'dsh') s.waitingRaw = s.pendingQuestions > 0 || pendingInteractions.has(s.id) || Boolean(liveDsh()?.pending.has(s.id));
+      if (s.provider === 'dsh') s.waitingRaw = s.pendingQuestions > 0 || pendingInteractions.has(s.id) || asksLive(s);
       else if (s.waitingRaw === undefined) s.waitingRaw = Boolean(s.waiting);
-      s.waiting = s.waitingRaw;
+      s.waiting = s.waitingRaw && !(s.updatedAt < state.askedFrom[s.provider]);
       const ignored = state.ignoredWaiting[s.id];
       if (ignored !== undefined) {
-        if (s.waiting && ignored === (s.updatedAt ?? null)) s.waiting = false;
-        else forgetIgnored(s.id);   // 不再等你，或者对话有了新动静
+        // 0.4.4 记的是清掉时这条对话最后有动静的时间：还没有新动静，清的就是现在这一句。
+        if (s.askedAt && ignored === s.updatedAt) ignoreAsk(s);
+        if (state.ignoredWaiting[s.id] === askOf(s)) s.waiting = false;
+        else if (s.waitingRaw || s.provider !== 'dsh' || dshLive) forgetIgnored(s.id);   // 你回答了，或者又问了别的。刚启动、插件还没报过的不算
       }
       s.finishedAt = tracker.finishedAt(s.id);
       s.turnEndedAt = tracker.endedAt(s.id);
@@ -305,10 +327,11 @@ export function startStateServer(port = STATE_PORT) {
       ...tracker.finishedIds(),
       ...tracker.runningIds(),
       ...(live?.running ?? []),
-      ...(live?.pending ?? []),
+      ...(dshLive?.pending ?? []),
       ...pendingInteractions.keys(),
     ]);
-    const dsh = (providers.dsh ? readSessions({ keepIds }) : []).map((s) => ({
+    const onSkipped = (s) => tracker.baseline(s.id, s.completedTurns);
+    const dsh = (providers.dsh ? readSessions({ keepIds, onSkipped }) : []).map((s) => ({
       id: s.id,
       provider: 'dsh',
       providerName: 'DeepSeek',
@@ -342,6 +365,7 @@ export function startStateServer(port = STATE_PORT) {
     tracker.update(sessions);
     clearViewed(sessions);
     snapshot = sessions;
+    startListening(providers);
     decorate();
     logChanges();
     try { alerts.observe(snapshot); } catch (error) { console.error('alerts failed:', error.message); }
@@ -384,8 +408,9 @@ export function startStateServer(port = STATE_PORT) {
     try { syncDeepSeekPlugin(); } catch (error) { console.error('plugin update failed:', error.message); }
   }
   startUpdateChecks(() => publish());
-  primeCodexTitles().catch(() => {});
-  const titleTimer = setInterval(() => { primeCodexTitles().catch(() => {}); }, 25_000);
+  const readTitles = () => { if (readConfig().providers.codex) primeCodexTitles().catch(() => {}); };
+  readTitles();
+  const titleTimer = setInterval(readTitles, 25_000);
   titleTimer.unref();
   refresh();
   const refreshTimer = setInterval(() => {
@@ -471,6 +496,7 @@ export function startStateServer(port = STATE_PORT) {
     const given = req.headers['x-bridge-token'];
     if (sameSecret(given, token)) return { ok: true, origin };
     const pathname = (req.url || '').split('?')[0];
+    if (pathname === '/hello' && !origin) return { ok: true };   // asked before the token is shown
     if (sameSecret(given, pluginToken) && PLUGIN_PATHS.has(pathname)) return { ok: true, origin, plugin: true };
     return { ok: false, origin, why: 'token' };
   }
@@ -524,6 +550,7 @@ export function startStateServer(port = STATE_PORT) {
 
     const url = new URL(req.url, 'http://127.0.0.1');
     const param = (name) => url.searchParams.get(name);
+    if (url.pathname === '/hello') return res.end(proofOf(token, String(param('q') ?? '').slice(0, 64)));
     const json = (body, status = 200) => {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(body));
@@ -590,6 +617,7 @@ export function startStateServer(port = STATE_PORT) {
           pendingOpen: open,
           ...notchPrefs(state),
           alerts: alerts.latest(),
+          muted: readConfig().alerts.muted,
           demo,
           version: VERSION,
           update: updateBadge(),
@@ -610,6 +638,7 @@ export function startStateServer(port = STATE_PORT) {
         reply();
       };
       const timer = setTimeout(() => {
+        if (publish({ settle: true })) return;   // answered along with everyone else
         waiters.delete(finish);
         json({ rev: revision, unchanged: true, at: Date.now() });
       }, LONG_POLL_MS);
@@ -672,8 +701,7 @@ export function startStateServer(port = STATE_PORT) {
           const session = snapshot.find((s) => s.id === id);
           const seen = param('seen');
           if (session && session.waitingRaw && (!seen || seen === 'waiting')) {
-            state = { ...state, ignoredWaiting: { ...state.ignoredWaiting, [id]: session.updatedAt ?? null } };
-            writeState(state);
+            ignoreAsk(session);
             console.log('[ui] waiting dismissed', (session.providerName || session.provider), id.slice(0, 8));
           }
           if (session && session.stopped && (!seen || seen === 'stopped')) {
@@ -876,6 +904,7 @@ export function startStateServer(port = STATE_PORT) {
         }
         const config = writeConfig({ providers: { [id]: on } });
         console.log('[setup] ' + id + (on ? ' connected' : ' disconnected'));
+        readTitles();
         refresh();
         return json({ ok: true, providers: config.providers, plugin });
       }
@@ -892,13 +921,13 @@ export function startStateServer(port = STATE_PORT) {
       case '/deepseek/key': {
         if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
         if (param('clear') === '1') {
-          deleteKey().then((gone) => { publish(); return gone ? json({ ok: true, hasKey: false }) : json({ ok: false, error: '没能从钥匙串删除' }, 500); }).catch(fail);
+          deleteKey().then((gone) => { publish(); return gone ? json({ ok: true, hasKey: false }) : json({ ok: false, error: '没能删掉这个 Key' }, 500); }).catch(fail);
           return;
         }
         readJsonBody(req).then(async (body) => {
           const key = body && typeof body.key === 'string' ? body.key.trim() : '';
           if (!validKeyShape(key)) return json({ ok: false, error: 'API Key 的格式不对，应以 sk- 开头' }, 400);
-          if (!(await saveKey(key))) return json({ ok: false, error: '没能存进钥匙串' }, 500);
+          if (!(await saveKey(key))) return json({ ok: false, error: WINDOWS ? '没能存到这台电脑上' : '没能存进钥匙串' }, 500);
           console.log('[deepseek] API key saved to the keychain');
           const reading = await refreshBalanceNow();
           publish();

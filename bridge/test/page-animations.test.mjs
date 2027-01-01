@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-const appDir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'app');
+const appDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'app');
 
 function keyframeBlocks(css) {
   const blocks = [];
