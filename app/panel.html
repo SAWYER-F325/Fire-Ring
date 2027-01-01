@@ -227,6 +227,7 @@
   .clearAllRow:active { transform: scale(.98); }
   .clearAllRow svg { color: #ff8a3d; }
   .flicker { animation: flicker 1500ms cubic-bezier(.45,0,.55,1) infinite; transform-origin: 50% 85%; }
+  body.paused .flicker { animation: none !important; }
   @keyframes flicker {
     0%, 100% { transform: scale(1, 1) skewX(0); }
     30% { transform: scale(.94, 1.1) skewX(-4deg); }
@@ -575,6 +576,11 @@
   let revision = -1;
   let pending = null;
   let resyncing = false;
+  let panelVisible = false;
+  let listenGen = 0;
+  let renderTimer = null;
+  let quotaTimer = null;
+  let needsAutoTab = false;
   let writes = 0;
   let tab = 'waiting';
   let lastItems = null;
@@ -787,6 +793,7 @@
   }
 
   function selectTab(next) {
+    needsAutoTab = false;
     if (next === tab) return;
     const direction = TAB_ORDER.indexOf(next) > TAB_ORDER.indexOf(tab) ? 1 : -1;
     tab = next;
@@ -1742,6 +1749,75 @@
     pending?.abort();
   };
 
+  function applyState(data, seen) {
+    document.body.classList.remove('offline');
+    $('islandLabel').textContent = '刘海提示';
+    const was = new Map(sessions.map((s) => [s.id, s.status]));
+    sessions = Array.isArray(data.sessions) ? data.sessions : [];
+    if (data.providers) providers = data.providers;
+    if (data.tasks) taskView = data.tasks;
+    if (data.taskPrefs && Number.isFinite(data.taskPrefs.every)) taskEvery = data.taskPrefs.every;
+    if (data.quotaShown) quotaShown = data.quotaShown;
+    if (Array.isArray(data.quotaOrder)) quotaOrder = data.quotaOrder;
+    document.documentElement.dataset.theme = data.theme || 'dark';
+    // Completions cleared elsewhere burn away here too rather than vanish.
+    const gone = clearableRows().filter((row) => was.get(row.dataset.id) === row.dataset.status
+      && (sessions.find((s) => s.id === row.dataset.id)?.status ?? 'idle') === 'idle');
+    if (gone.length) burnAway(gone, 80).then(render);
+    if (needsAutoTab) {
+      needsAutoTab = false;
+      tab = mostUrgent();
+      moveThumb();
+    }
+    render();
+    if (seen === writes) { // otherwise a click landed mid-read and this answer predates it
+      setOn($('island'), data.islandEnabled !== false);
+      setOn($('peek'), data.autoPeek !== false);
+      peekWaitOn = data.peekWait !== false;
+      $('seg').classList.toggle('off', data.autoPeek === false && !peekWaitOn);
+      setSeconds(data.peekSeconds || 6);
+    }
+    showVersion(data.version, data.update);
+    revision = data.rev;   // only once drawn, so a failed draw is retried
+  }
+
+  async function fetchStateOnce() {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const seen = writes;
+      const response = await api('/state', { signal: controller.signal });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      applyState(data, seen);
+    } catch {
+      /* initial warmup failure is fine; opening the panel retries */
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  window.__setPanelVisible = (visible) => {
+    const next = Boolean(visible);
+    if (next === panelVisible) return;
+    panelVisible = next;
+    document.body.classList.toggle('paused', !panelVisible);
+    if (panelVisible) {
+      revision = -1;
+      listenGen += 1;
+      listen(listenGen);
+      if (!renderTimer) renderTimer = setInterval(() => { if (panelVisible) render(); }, 30000);
+      if (!quotaTimer) quotaTimer = setInterval(() => { if (panelVisible) loadQuota(); }, 60000);
+    } else {
+      listenGen += 1;
+      resyncing = true;
+      pending?.abort();
+      pending = null;
+      if (renderTimer) { clearInterval(renderTimer); renderTimer = null; }
+      if (quotaTimer) { clearInterval(quotaTimer); quotaTimer = null; }
+    }
+  };
+
   window.__prepareOpen = (max) => {
     if (max > 0) maxHeight = max;
     $('scroll').scrollTop = 0;
@@ -1749,9 +1825,11 @@
     expanded = null;
     customizing = false;
     lastPicker = null;
+    needsAutoTab = true;
     showDrawer(null);
     renderTasks();
-    window.__resync();
+    if (!panelVisible) window.__setPanelVisible(true);
+    else window.__resync();
     loadQuota();
     tab = mostUrgent();
     moveThumb();
@@ -1792,40 +1870,24 @@
   });
   $('updateBadge').addEventListener('click', () => send({ kind: 'openPreferences', section: 'update' }));
 
-  async function listen() {
-    for (;;) {
+  async function listen(gen) {
+    while (gen === listenGen && panelVisible) {
       const controller = new AbortController();
       pending = controller;
       const timeout = setTimeout(() => controller.abort(), LISTEN_TIMEOUT_MS);
       try {
         const seen = writes;
         const response = await api('/state?rev=' + revision, { signal: controller.signal });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
         const data = await response.json();
-        document.body.classList.remove('offline');
-        $('islandLabel').textContent = '刘海提示';
-        const was = new Map(sessions.map((s) => [s.id, s.status]));
-        sessions = Array.isArray(data.sessions) ? data.sessions : [];
-        if (data.providers) providers = data.providers;
-        if (data.tasks) taskView = data.tasks;
-        if (data.taskPrefs && Number.isFinite(data.taskPrefs.every)) taskEvery = data.taskPrefs.every;
-        if (data.quotaShown) quotaShown = data.quotaShown;
-        if (Array.isArray(data.quotaOrder)) quotaOrder = data.quotaOrder;
-        document.documentElement.dataset.theme = data.theme || 'dark';
-        // Completions cleared elsewhere burn away here too rather than vanish.
-        const gone = clearableRows().filter((row) => was.get(row.dataset.id) === row.dataset.status
-          && (sessions.find((s) => s.id === row.dataset.id)?.status ?? 'idle') === 'idle');
-        if (gone.length) burnAway(gone, 80).then(render);
-        render();
-        if (seen === writes) { // otherwise a click landed mid-read and this answer predates it
-          setOn($('island'), data.islandEnabled !== false);
-          setOn($('peek'), data.autoPeek !== false);
-          peekWaitOn = data.peekWait !== false;
-          $('seg').classList.toggle('off', data.autoPeek === false && !peekWaitOn);
-          setSeconds(data.peekSeconds || 6);
+        if (gen !== listenGen || !panelVisible) break;
+        if (data && data.unchanged) {
+          if (typeof data.rev === 'number') revision = data.rev;
+          continue;
         }
-        showVersion(data.version, data.update);
-        revision = data.rev;   // only once drawn, so a failed draw is retried
+        applyState(data, seen);
       } catch (error) {
+        if (gen !== listenGen || !panelVisible) break;
         if (!resyncing && error.name !== 'AbortError') {
           document.body.classList.add('offline');
           $('islandLabel').textContent = '正在连接…';
@@ -1833,19 +1895,18 @@
         if (!resyncing) await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
       } finally {
         clearTimeout(timeout);
-        resyncing = false;
+        if (pending === controller) pending = null;
+        if (gen === listenGen) resyncing = false;
       }
     }
   }
 
   setSeconds(6);
-  document.body.classList.add('shown');
+  document.body.classList.add('shown', 'paused');
   moveThumb();
   document.fonts.ready.then(() => { moveThumb(); syncHeight(false); });
-  listen();
+  fetchStateOnce();
   loadQuota();
-  setInterval(render, 30000);
-  setInterval(loadQuota, 60000);
 </script>
 </body>
 </html>

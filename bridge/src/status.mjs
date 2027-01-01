@@ -12,7 +12,8 @@ export const MISSING_GRACE_MS = 60_000;
 // After a turn is seen to stop, the cached turn count can lag a moment behind;
 // that late count is the same turn, not a new one.
 const COUNT_LAG_MS = 15_000;
-const FINISHED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+export const FINISHED_KEEP_MS = 24 * 60 * 60 * 1000;
+const PRUNE_INTERVAL_MS = 5 * 60 * 1000;
 
 export function createTracker({
   finished = {},
@@ -20,16 +21,41 @@ export function createTracker({
   onChange = () => {},
 } = {}) {
   const finishedAt = new Map();
-  const cutoff = now() - FINISHED_KEEP_MS;
+  const initialCutoff = now() - FINISHED_KEEP_MS;
+  let prunedAtStartup = false;
   for (const [id, at] of Object.entries(finished)) {
-    if (Number.isFinite(at) && at >= cutoff) finishedAt.set(id, at);
+    if (Number.isFinite(at) && at >= initialCutoff) finishedAt.set(id, at);
+    else prunedAtStartup = true;
   }
   const running = new Map(); // id -> when it was last seen running
   const turns = new Map();   // id -> completed turns last seen (DeepSeek reports them)
   const endedAt = new Map(); // id -> when its latest turn ended
   const stoppedAt = new Map(); // id -> when it was last seen to stop running
+  let lastPruneAt = now();
 
   const changed = () => onChange(Object.fromEntries(finishedAt));
+
+  function pruneExpired(at, byId) {
+    const cutoff = at - FINISHED_KEEP_MS;
+    let removed = false;
+    for (const [id, finAt] of finishedAt) {
+      if (finAt < cutoff) {
+        finishedAt.delete(id);
+        removed = true;
+      }
+    }
+    for (const [id, endAt] of endedAt) {
+      if (endAt < cutoff && !byId.has(id)) endedAt.delete(id);
+    }
+    for (const [id, stopAt] of stoppedAt) {
+      if (at - stopAt > COUNT_LAG_MS * 4 && !byId.has(id)) stoppedAt.delete(id);
+    }
+    for (const id of turns.keys()) {
+      if (!byId.has(id) && !running.has(id) && !finishedAt.has(id)) turns.delete(id);
+    }
+    lastPruneAt = at;
+    return removed;
+  }
 
   return {
     update(sessions) {
@@ -38,7 +64,8 @@ export function createTracker({
       // in turn would see it start and end on every read, and ring each time.
       const byId = new Map();
       for (const s of sessions) if (!byId.get(s.id)?.running) byId.set(s.id, s);
-      let dirty = false;
+      let dirty = prunedAtStartup;
+      prunedAtStartup = false;
       const ended = new Set();
 
       // A turn ended.
@@ -80,11 +107,17 @@ export function createTracker({
         if (finishedAt.delete(session.id)) dirty = true;
       }
 
+      if (at - lastPruneAt >= PRUNE_INTERVAL_MS || dirty) {
+        if (pruneExpired(at, byId)) dirty = true;
+      }
+
       if (dirty) changed();
     },
     dismiss(id) {
       if (finishedAt.delete(id)) changed();
     },
+    finishedIds: () => new Set(finishedAt.keys()),
+    runningIds: () => new Set(running.keys()),
     finishedAt: (id) => finishedAt.get(id) ?? null,
     /** When this session's latest turn ended, including one you watched end. */
     endedAt: (id) => endedAt.get(id) ?? null,

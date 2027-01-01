@@ -13,6 +13,9 @@ import path from 'node:path';
 import { follow, forgetOthers, parseWhole } from './log-follow.mjs';
 import { stopShows } from './status.mjs';
 
+let DatabaseSync = null;
+try { ({ DatabaseSync } = await import('node:sqlite')); } catch { /* Node < 22.13 without unflagged sqlite */ }
+
 const HOME = os.homedir();
 const CODEX_ROOT = process.env.CODEX_HOME ? path.join(process.env.CODEX_HOME, 'sessions') : path.join(HOME, '.codex', 'sessions');
 const CLAUDE_ROOT = path.join(HOME, '.claude', 'projects');
@@ -201,18 +204,20 @@ let codexTitleCache = { at: 0, map: new Map() };
 async function codexThreadNames() {
   if (Date.now() - codexTitleCache.at < 30_000) return codexTitleCache.map;
   const map = new Map();
+  let db;
   try {
-    const { DatabaseSync } = await import('node:sqlite');
-    const db = new DatabaseSync(CODEX_DB, { readOnly: true });
+    if (!DatabaseSync) return map;
+    db = new DatabaseSync(CODEX_DB, { readOnly: true });
     const rows = db.prepare('select id, name, thread_source from threads order by updated_at desc').all();
     for (const row of rows) {
       if (!row.id) continue;
       const previous = map.get(row.id);
       if (!previous || !previous.name) map.set(row.id, { name: row.name || '', source: row.thread_source || '' });
     }
-    db.close();
   } catch {
     /* database busy or unavailable: fall back to the prompt */
+  } finally {
+    try { db?.close(); } catch { /* ignore */ }
   }
   codexTitleCache = { at: Date.now(), map };
   return map;
@@ -370,36 +375,90 @@ function codexResult(s, file) {
 }
 
 // Codex Desktop lists the threads that finished while you were elsewhere and
-// drops each one from that list once you open it.
-const CODEX_STATE_FILE = process.env.CODEX_HOME
-  ? path.join(process.env.CODEX_HOME, '.codex-global-state.json')
-  : path.join(HOME, '.codex', '.codex-global-state.json');
-let codexRead = { mtime: -1, unread: null };
+// drops each one from that list once you open it. Newer builds (merged into
+// ChatGPT.app) store this in .codex-global-state.sqlite instead of .json.
+const CODEX_STATE_DIR = process.env.CODEX_HOME || path.join(HOME, '.codex');
+const CODEX_STATE_DB = path.join(CODEX_STATE_DIR, '.codex-global-state.sqlite');
+const CODEX_STATE_FILE = path.join(CODEX_STATE_DIR, '.codex-global-state.json');
+let codexRead = { key: '', missingSqliteKey: '', mtime: -1, unread: null };
 
-function codexReadState() {
-  let mtime;
-  try {
-    mtime = fs.statSync(CODEX_STATE_FILE).mtimeMs;
-  } catch {
-    return null;
+function statSafe(file) {
+  try { return fs.statSync(file); } catch { return null; }
+}
+
+function extractCodexUnread(state) {
+  if (!state || !state.unreadByIdentity || typeof state.unreadByIdentity !== 'object') return null;
+  const unread = new Set();
+  for (const hosts of Object.values(state.unreadByIdentity)) {
+    for (const ids of Object.values(hosts || {})) if (Array.isArray(ids)) ids.forEach((id) => unread.add(id));
   }
-  if (mtime !== codexRead.mtime) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(CODEX_STATE_FILE, 'utf8'));
-      const state = raw['electron-thread-read-state-v1'];
-      let unread = null;
-      if (state && state.unreadByIdentity) {
-        unread = new Set();
-        for (const hosts of Object.values(state.unreadByIdentity)) {
-          for (const ids of Object.values(hosts || {})) if (Array.isArray(ids)) ids.forEach((id) => unread.add(id));
-        }
+  return unread;
+}
+
+function readCodexStateFromSqlite(dbFile) {
+  if (!DatabaseSync) return { status: 'missing' };
+  let db;
+  try {
+    db = new DatabaseSync(dbFile, { readOnly: true });
+    const row = db.prepare("select value from settings where scope = 'global' and key = 'electron-thread-read-state-v1'").get()
+      || db.prepare("select value from settings where key = 'electron-thread-read-state-v1' limit 1").get();
+    if (!row || typeof row.value !== 'string') return { status: 'missing' };
+    const unread = extractCodexUnread(JSON.parse(row.value));
+    return unread ? { status: 'ok', unread } : { status: 'missing' };
+  } catch (error) {
+    const msg = String(error?.message || '');
+    if (/no such table/i.test(msg)) return { status: 'missing' };
+    return { status: 'error' };
+  } finally {
+    try { db?.close(); } catch { /* ignore */ }
+  }
+}
+
+export function readCodexGlobalReadState(dbFile = CODEX_STATE_DB, jsonFile = CODEX_STATE_FILE, cache = codexRead) {
+  const dbStat = statSafe(dbFile);
+  const walStat = dbStat ? statSafe(dbFile + '-wal') : null;
+  const dbMtime = dbStat ? Math.max(dbStat.mtimeMs, walStat ? walStat.mtimeMs : 0) : -1;
+  const jsonStat = statSafe(jsonFile);
+  const jsonMtime = jsonStat ? jsonStat.mtimeMs : -1;
+
+  if (dbStat && dbMtime >= jsonMtime) {
+    const key = `sqlite:${dbStat.mtimeMs}:${dbStat.size}:${walStat ? walStat.mtimeMs : 0}:${walStat ? walStat.size : 0}`;
+    if (key === cache.key && cache.unread) return cache;
+    if (key !== cache.missingSqliteKey) {
+      const res = readCodexStateFromSqlite(dbFile);
+      if (res.status === 'ok') {
+        cache.key = key;
+        cache.missingSqliteKey = '';
+        cache.mtime = dbMtime;
+        cache.unread = res.unread;
+        return cache;
       }
-      codexRead = { mtime, unread };
+      if (res.status === 'missing') {
+        cache.missingSqliteKey = key;
+      } else if (cache.unread && cache.key.startsWith('sqlite:')) {
+        return cache; // transient lock/busy: keep last sqlite reading
+      }
+    }
+  }
+
+  if (!jsonStat) return cache.unread ? cache : null;
+  const key = `json:${jsonStat.mtimeMs}:${jsonStat.size}`;
+  if (key !== cache.key) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(jsonFile, 'utf8'));
+      const unread = extractCodexUnread(raw['electron-thread-read-state-v1']);
+      cache.key = key;
+      cache.mtime = jsonStat.mtimeMs;
+      cache.unread = unread;
     } catch {
       /* being rewritten; keep what we had */
     }
   }
-  return codexRead.unread ? codexRead : null;
+  return cache.unread ? cache : null;
+}
+
+function codexReadState() {
+  return readCodexGlobalReadState();
 }
 
 // A conversation opened after the limit was used up is refused without ever

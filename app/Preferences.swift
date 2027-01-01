@@ -123,6 +123,7 @@ final class PreferencesWindow: NSObject, NSWindowDelegate, WKScriptMessageHandle
         ))
         let config = WKWebViewConfiguration()
         config.userContentController = controller
+        config.websiteDataStore = .nonPersistent()
         let web = AcceptsFirstMouseWebView(frame: NSRect(origin: .zero, size: size), configuration: config)
         web.setValue(false, forKey: "drawsBackground")
         web.navigationDelegate = self
@@ -151,6 +152,9 @@ final class PreferencesWindow: NSObject, NSWindowDelegate, WKScriptMessageHandle
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let section = pendingSection { jump(to: section) }
         pageReady = true
+        if window?.isVisible == true && !closing {
+            webView.evaluateJavaScript("window.__onShow && window.__onShow()", completionHandler: nil)
+        }
         if let reveal = pendingReveal {
             pendingReveal = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: reveal)
@@ -159,7 +163,14 @@ final class PreferencesWindow: NSObject, NSWindowDelegate, WKScriptMessageHandle
 
     func windowWillClose(_ notification: Notification) {
         GlobalHotKey.stopRecording()
+        web?.evaluateJavaScript("window.__onHide && window.__onHide()", completionHandler: nil)
         NSApp.setActivationPolicy(.accessory)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        NSLog("Fire Ring: settings page process ended, reloading")
+        pageReady = false
+        webView.reload()
     }
 
     private func nativeStateJSON() -> String {

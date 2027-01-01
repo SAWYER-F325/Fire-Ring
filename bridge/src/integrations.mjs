@@ -137,6 +137,11 @@ function pluginSource() {
 
 const appInstalled = (name) => exists(path.join('/Applications', name)) || exists(path.join(HOME, 'Applications', name));
 
+const codexAppInstalled = () => appInstalled('Codex.app')
+  || ['/Applications', path.join(HOME, 'Applications')].some((dir) =>
+    exists(path.join(dir, 'ChatGPT.app', 'Contents', 'Frameworks', 'Codex Framework.framework'))
+    || exists(path.join(dir, 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli')));
+
 function readJson(file) {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -170,7 +175,7 @@ export function detectTools() {
       id: 'codex',
       name: 'Codex',
       found: exists(path.join(CODEX_HOME, 'sessions')),
-      app: appInstalled('Codex.app'),
+      app: codexAppInstalled(),
       connected: providers.codex,
     },
     {

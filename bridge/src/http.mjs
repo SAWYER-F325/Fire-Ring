@@ -12,7 +12,7 @@ import { readCodexSessions, readClaudeSessions, primeCodexTitles } from './provi
 import { readAntigravitySessions } from './provider-antigravity.mjs';
 import { readCursorSessions, recordCursorHook } from './provider-cursor.mjs';
 import { readGrokSessions, recordGrokHook } from './provider-grok.mjs';
-import { createTracker, hideExhausted, openedSince, resumeUrl, statusOf, stopShows } from './status.mjs';
+import { createTracker, FINISHED_KEEP_MS, hideExhausted, openedSince, resumeUrl, statusOf, stopShows } from './status.mjs';
 import { connectedQuota, exhaustedProviders, readQuota } from './quota.mjs';
 import { createAlerts } from './alerts.mjs';
 import { createTasks, parseTaskText } from './tasks.mjs';
@@ -57,7 +57,7 @@ function readJsonBody(req, limit = 2048, { destroyOnLimit = true } = {}) {
 export const STATE_PORT = Number(process.env.FIRE_RING_PORT ?? 47821);
 
 const REFRESH_MS = Number(process.env.FIRE_RING_REFRESH_MS ?? 800);
-const LONG_POLL_MS = 25_000;
+const LONG_POLL_MS = Number(process.env.FIRE_RING_LONG_POLL_MS ?? 25_000);
 const PEEK_SECONDS_DEFAULT = 6;
 const validPeekSeconds = (n) => Number.isInteger(n) && n >= 3 && n <= 12;
 const PENDING_OPEN_TTL_MS = 30_000;
@@ -223,8 +223,22 @@ export function startStateServer(port = STATE_PORT) {
   }
 
   function decorate() {
-    const staleBefore = Date.now() - PENDING_INTERACTION_TTL_MS;
+    const now = Date.now();
+    const staleBefore = now - PENDING_INTERACTION_TTL_MS;
     for (const [id, at] of pendingInteractions) if (at < staleBefore) pendingInteractions.delete(id);
+    const activeIds = new Set(snapshot.map((s) => s.id));
+    const ignoreCutoff = now - FINISHED_KEEP_MS;
+    let ignoredPruned = false;
+    for (const [id, ts] of Object.entries(state.ignoredWaiting)) {
+      if (!activeIds.has(id) && typeof ts === 'number' && ts > 0 && ts < ignoreCutoff) ignoredPruned = true;
+    }
+    if (ignoredPruned) {
+      const next = Object.fromEntries(
+        Object.entries(state.ignoredWaiting).filter(([id, ts]) => !(!activeIds.has(id) && typeof ts === 'number' && ts > 0 && ts < ignoreCutoff)),
+      );
+      state = { ...state, ignoredWaiting: next };
+      writeState(state);
+    }
     for (const s of snapshot) {
       // 原始的「等你」判断只算一次存下来；decorate 可能在同一份数据上再跑。
       if (s.provider === 'dsh') s.waitingRaw = s.pendingQuestions > 0 || pendingInteractions.has(s.id) || Boolean(liveDsh()?.pending.has(s.id));
@@ -287,7 +301,14 @@ export function startStateServer(port = STATE_PORT) {
   function refresh() {
     const { providers } = readConfig();
     const live = liveDsh();
-    const dsh = (providers.dsh ? readSessions() : []).map((s) => ({
+    const keepIds = new Set([
+      ...tracker.finishedIds(),
+      ...tracker.runningIds(),
+      ...(live?.running ?? []),
+      ...(live?.pending ?? []),
+      ...pendingInteractions.keys(),
+    ]);
+    const dsh = (providers.dsh ? readSessions({ keepIds }) : []).map((s) => ({
       id: s.id,
       provider: 'dsh',
       providerName: 'DeepSeek',
@@ -364,11 +385,13 @@ export function startStateServer(port = STATE_PORT) {
   }
   startUpdateChecks(() => publish());
   primeCodexTitles().catch(() => {});
-  setInterval(() => { primeCodexTitles().catch(() => {}); }, 25_000).unref();
+  const titleTimer = setInterval(() => { primeCodexTitles().catch(() => {}); }, 25_000);
+  titleTimer.unref();
   refresh();
-  setInterval(() => {
+  const refreshTimer = setInterval(() => {
     try { refresh(); } catch (error) { console.error('refresh failed:', error.message); }
   }, REFRESH_MS);
+  refreshTimer.unref();
 
   async function writeTask(action, req, param, json) {
     const invalid = () => json({ ok: false }, 400);
@@ -579,13 +602,17 @@ export function startStateServer(port = STATE_PORT) {
           at: Date.now(),
         });
       };
-      if (param('rev') === null || Number(param('rev')) !== revision) return reply();
+      const revParam = param('rev');
+      if (revParam === null || revParam === '' || Number(revParam) !== revision) return reply();
       const finish = () => {
         clearTimeout(timer);
         waiters.delete(finish);
         reply();
       };
-      const timer = setTimeout(finish, LONG_POLL_MS);
+      const timer = setTimeout(() => {
+        waiters.delete(finish);
+        json({ rev: revision, unchanged: true, at: Date.now() });
+      }, LONG_POLL_MS);
       waiters.add(finish);
       res.on('close', () => {
         clearTimeout(timer);
@@ -748,9 +775,9 @@ export function startStateServer(port = STATE_PORT) {
         readJsonBody(req, 64 * 1024).then((body) => {
           const ids = (list) => new Set((Array.isArray(list) ? list : []).filter((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id)));
           if (!body || typeof body !== 'object') return json({ error: 'JSON body' }, 400);
-          const first = !dshLive;
+          const wasOffline = !liveDsh();
           dshLive = { at: Date.now(), running: ids(body.running), pending: ids(body.pending) };
-          if (first) console.log('[dsh] plugin reporting live status');
+          if (wasOffline) console.log('[dsh] plugin reporting live status');
           try { refresh(); } catch (error) { console.error('refresh failed:', error.message); }
           return json({ ok: true });
         }).catch(fail);
@@ -885,6 +912,10 @@ export function startStateServer(port = STATE_PORT) {
     }
   }
 
+  server.on('close', () => {
+    clearInterval(titleTimer);
+    clearInterval(refreshTimer);
+  });
   server.on('error', (error) => {
     // Port already taken by another copy of the watcher: keep watching anyway.
     console.error('state server failed:', error.message);

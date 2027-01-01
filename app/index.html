@@ -87,6 +87,7 @@
     animation: flicker 1500ms cubic-bezier(.45,0,.55,1) infinite;
     transform-origin: 50% 85%;
   }
+  body.paused .flicker { animation: none !important; }
   @keyframes flicker {
     0%, 100% { transform: scale(1, 1) skewX(0); }
     30% { transform: scale(.94, 1.1) skewX(-4deg); }
@@ -305,6 +306,8 @@
   let fullMode = 'hide';         // 全屏 App 里：hide 收起 / waiting 只在等你时显示 / show 照常
   let fullscreen = false;        // App 告诉这里：刘海所在的屏幕上是不是全屏 App
   let shownNow = true;
+  let visibilitySynced = false;
+  let paused = false;
   let alertSeq = null;           // 已经转交给 App 的提醒
   let demoSeq = null;            // 设置里「试一下」的演示
   let demoItem = null;
@@ -607,6 +610,8 @@
   }
 
   function render() {
+    const liveIds = new Set(sessions.map((s) => s.id));
+    for (const id of orderIndex.keys()) if (!liveIds.has(id)) orderIndex.delete(id);
     for (const s of sessions) if (!orderIndex.has(s.id)) orderIndex.set(s.id, nextOrder++);
     const waiting = ofStatus('waiting');
     const stopped = onlyWaiting() ? [] : ofStatus('stopped');
@@ -905,12 +910,23 @@
     render();
   };
 
+  function syncPaused() {
+    document.body.classList.toggle('paused', paused || !shownNow);
+  }
+
+  window.__setPaused = (on) => {
+    paused = Boolean(on);
+    syncPaused();
+  };
+
   // 刘海藏起来：关掉了刘海提示，或者全屏 App 里按设置收起
   function updateVisibility() {
     const hide = !islandEnabled
       || (fullscreen && (fullMode === 'hide' || (fullMode === 'waiting' && !sessions.some((s) => s.status === 'waiting'))));
-    if (hide === !shownNow) return;
+    if (visibilitySynced && hide === !shownNow) return;
+    visibilitySynced = true;
     shownNow = !hide;
+    syncPaused();
     if (hide) { holdTasks(taskPeekIds); showList = false; clearPeek(); }   // 退出全屏后再弹
     send({ kind: hide ? 'hide' : 'show' });
   }
@@ -1038,6 +1054,10 @@
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const data = await response.json();
         lastSync = Date.now();
+        if (data && data.unchanged) {
+          if (typeof data.rev === 'number') revision = data.rev;
+          continue;
+        }
         try {
           apply(data);
           revision = data.rev;
@@ -1071,7 +1091,7 @@
   log('started');
   document.fonts.ready.then(() => { lastFrameKey = ''; render(); });
   listen();
-  setInterval(render, CLOCK_MS);
+  setInterval(() => { if (showList && shownNow && !paused) render(); }, CLOCK_MS);
 </script>
 </body>
 </html>
