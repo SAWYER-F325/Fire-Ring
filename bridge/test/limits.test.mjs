@@ -84,7 +84,7 @@ test('a plain wrap-up does not wait on you', () => {
 });
 
 const backgroundCall = (minutes, id) => ({ type: 'assistant', timestamp: at(minutes), message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'b-' + id, name: 'Bash', input: { command: 'sleep 9', run_in_background: true } }] } });
-const backgroundResult = (minutes, id, callId = 'b-' + id) => ({ type: 'user', timestamp: at(minutes), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: callId, content: 'Command running in background with ID: ' + id + '. Output is being written to: /tmp/x' }] } });
+const backgroundResult = (minutes, id, callId = 'b-' + id) => ({ type: 'user', timestamp: at(minutes), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: callId, content: 'Command running in background with ID: ' + id + '. Output is being written to: /tmp/x' }] }, toolUseResult: { backgroundTaskId: id } });
 const startsBackground = (minutes, id) => [backgroundCall(minutes - 0.5, id), backgroundResult(minutes, id)];
 const notification = (minutes, id) => user('<task-notification>\n<task-id>' + id + '</task-id>\n<status>completed</status>\n</task-notification>', minutes);
 

@@ -59,7 +59,7 @@ test('任务跑到一半时分叉：原对话只响一次「完成」，分叉�
 test('原对话在问你、或后台还有活没干完时分叉：都不算到分叉头上', () => {
   const asking = user('asks', '选一个') + tool('asks', 'AskUserQuestion');
   const busy = user('busy', '跑一下') + tool('busy', 'Bash', { run_in_background: true, command: 'x' })
-    + line('busy', 'user', { content: [{ type: 'tool_result', tool_use_id: 'Bash', content: 'Command running in background with ID: b1' }] }) + done('busy');
+    + line('busy', 'user', { content: [{ type: 'tool_result', tool_use_id: 'Bash', content: 'Command running in background with ID: b1' }] }, { toolUseResult: { backgroundTaskId: 'b1' } }) + done('busy');
   for (const [id, text] of [['asks', asking], ['busy', busy]]) {
     fs.writeFileSync(file(id), text);
     fs.writeFileSync(file(id + '2'), text);

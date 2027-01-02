@@ -173,11 +173,11 @@ export function createAlerts({
         reminders.set(s.id, known ? { lastAt: t, count: 0 } : alreadyWaited(s));
         // 第一次见到、却早就在等你的，是从归档里恢复或刚连上的，不是刚发生的。
         if (known || t - (s.askedAt ?? s.updatedAt ?? t) < NEWS_MS) sessionAlert('wait', s);
-      } else if (known && s.status === 'stopped' && before !== 'stopped') {
+      } else if (known && s.status === 'stopped' && before !== 'stopped' && s.stop?.reason === 'error') {
         // 因为额度停下的，由「额度用尽」那条一起说。
-        if (s.stop && s.stop.reason === 'error') sessionAlert('stopped', s);
-      } else if (justEnded && s.status !== 'stopped') {
-        // 也包括还在等你回答时，后台那边跑完了的。
+        sessionAlert('stopped', s);
+      } else if (justEnded) {
+        // 也包括还在等你回答、或者额度用完了停着时，后台那边跑完了的。
         sessionAlert('done', s);
       } else if (s.status === 'waiting' && alerts.remind > 0) {
         const r = reminders.get(s.id) || { lastAt: t, count: 0 };
